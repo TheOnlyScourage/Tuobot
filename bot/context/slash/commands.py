@@ -794,77 +794,12 @@ async def _activity(
 async def _auto_ready(
 		interaction: Interaction,
 		duration: str = SlashOption(required=False, description="Duration e.g. 10m or 1h (default 10 minutes), or 'off' to cancel."),
-) -> None:
-	"""Ephemeral — only the user who ran it can see the response."""
-	if not bot.bot_ready:
-		return await interaction.response.send_message(
-			embed=error_embed("Bot is under connection, please try again later."), ephemeral=True
-		)
-	qc = bot.queue_channels.get(interaction.channel_id)
-	if qc is None:
-		return await interaction.response.send_message(
-			embed=error_embed("Not in a queue channel."), ephemeral=True
-		)
-
-	from datetime import timedelta as _td
-	DEFAULT_SECS = 10 * 60  # 10 minutes
-
-	# There was no way to switch auto-ready off once set.
-	if duration and duration.strip().lower() in ('off', 'cancel', 'stop', '0'):
-		bot.auto_ready.pop(interaction.user.id, None)
-		return await interaction.response.send_message(embed=ok_embed("Auto-ready is **off**."), ephemeral=True)
-
-	if duration:
-		try:
-			parsed = parse_duration(duration)
-		except ValueError:
-			parsed = None
-		# 'inf' parses to the int 0, not a timedelta, and used to crash here.
-		if not isinstance(parsed, _td) or not parsed:
-			return await interaction.response.send_message(
-				embed=error_embed("Invalid duration format. Try: 10m, 1h, 01:30:00 — or off."), ephemeral=True
-			)
-		dur_secs = parsed.total_seconds()
-	else:
-		dur_secs = DEFAULT_SECS
-
-	max_ar = qc.cfg.max_auto_ready if qc.cfg.max_auto_ready else None
-	if max_ar and dur_secs > max_ar:
-		return await interaction.response.send_message(
-			embed=error_embed(f"Auto ready limit is {str(_td(seconds=int(max_ar)))}. Use a shorter duration."),
-			ephemeral=True
-		)
-
-	bot.auto_ready[interaction.user.id] = time.time() + dur_secs
-	dur_str = str(_td(seconds=int(dur_secs)))
-	await interaction.response.send_message(
-		embed=ok_embed(f"During next **{dur_str}** your match participation will be confirmed automatically."),
-		ephemeral=True
-	)
+) -> None: await run_slash(bot.commands.auto_ready, interaction=interaction, duration=duration)
 
 
 @dc.slash_command(name='allow_offline', description='Switch your offline status immunity.', **guild_kwargs)
-async def _allow_offline(interaction: Interaction) -> None:
-	"""Ephemeral — only the user who ran it can see the response."""
-	if not bot.bot_ready:
-		return await interaction.response.send_message(
-			embed=error_embed("Bot is under connection, please try again later."), ephemeral=True
-		)
-	qc = bot.queue_channels.get(interaction.channel_id)
-	if qc is None:
-		return await interaction.response.send_message(
-			embed=error_embed("Not in a queue channel."), ephemeral=True
-		)
-
-	user_id = interaction.user.id
-	if user_id in bot.allow_offline:
-		bot.allow_offline.remove(user_id)
-		msg = "Your offline immunity is **off**."
-	else:
-		bot.allow_offline.append(user_id)
-		msg = "Your offline immunity is **on** until the next match."
-
-	await interaction.response.send_message(embed=ok_embed(msg), ephemeral=True)
+async def _allow_offline(interaction: Interaction,
+) -> None: await run_slash(bot.commands.allow_offline, interaction=interaction)
 
 
 @dc.slash_command(name='switch_dms', description='Toggles DMs on queue start.', **guild_kwargs)
