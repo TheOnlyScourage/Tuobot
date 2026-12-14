@@ -448,7 +448,7 @@ class PickupQueue:
 		# ── Save states that survive match start ──────────────────────────────
 		# allow_offline / auto_ready are cleared by remove_players() inside
 		# queue_started(); we restore them after Match.new() so they persist
-		# through the match (and through a failed check-in).
+		# through check-in (and a failed one). Check-in completing ends both.
 		saved_offline    = {uid for uid in bot.allow_offline if uid in player_ids}
 		saved_auto_ready = {uid: t for uid, t in bot.auto_ready.items() if uid in player_ids}
 
@@ -494,8 +494,10 @@ class PickupQueue:
 		if protected_ids:
 			self._drop_protected(players, protected_ids, my_priority)
 
+		created = False
 		try:
 			await bot.Match.new(ctx, self, players, team_size=team_size, **self._match_cfg())
+			created = True
 		except (Exception, bot.Exc.PubobotException) as e:
 			# Everyone was already taken out of the queues above. If the match
 			# can't be created (a database blip, say) they used to vanish from the
@@ -515,9 +517,14 @@ class PickupQueue:
 			).format(queue=self.name)) from e
 		finally:
 			# ── Restore states after match creation (or a failed one) ──────────
-			for uid in saved_offline:
-				if uid not in bot.allow_offline:
-					bot.allow_offline.append(uid)
+			# Offline immunity lasts until the next match: it rides through
+			# check-in (a failed one puts everyone back in the queue) and ends
+			# when check-in completes (CheckIn._finish). With no check-in the
+			# match is under way already, so it isn't handed back.
+			if not created or self.cfg.check_in_timeout:
+				for uid in saved_offline:
+					if uid not in bot.allow_offline:
+						bot.allow_offline.append(uid)
 			bot.auto_ready.update(saved_auto_ready)
 
 		# A player waiting in a lower-priority match's check-in (a 1v1 while
