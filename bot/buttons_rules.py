@@ -11,13 +11,18 @@ state to clean up."""
 
 QUEUE_JOIN = "tuobot:queue:join"
 QUEUE_LEAVE = "tuobot:queue:leave"
+QUEUE_ALLOW_OFFLINE = "tuobot:queue:allow_offline"
+QUEUE_AUTO_READY = "tuobot:queue:auto_ready"
 CHECKIN_READY = "tuobot:checkin:ready"
 CHECKIN_NOT_READY = "tuobot:checkin:notready"
 DRAFT_PICK = "tuobot:draft:pick"
 REPORT_LOSS = "tuobot:report:loss"
 REPORT_ABORT = "tuobot:report:abort"
 
-ALL_IDS = (QUEUE_JOIN, QUEUE_LEAVE, CHECKIN_READY, CHECKIN_NOT_READY, DRAFT_PICK, REPORT_LOSS, REPORT_ABORT)
+ALL_IDS = (
+	QUEUE_JOIN, QUEUE_LEAVE, QUEUE_ALLOW_OFFLINE, QUEUE_AUTO_READY,
+	CHECKIN_READY, CHECKIN_NOT_READY, DRAFT_PICK, REPORT_LOSS, REPORT_ABORT,
+)
 
 # Discord's limits for a select menu.
 MAX_OPTIONS = 25
