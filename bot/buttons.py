@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Tuobot's buttons and menus (Nov 2026):
 
-  - Join / Leave under each queue update (same as /add and /remove)
+  - Join / Leave under each queue update (same as /add and /remove), plus
+    Allow offline and Auto ready (same as /allow_offline and /auto_ready;
+    Auto ready gives the usual 10 minutes, and a second press switches it off)
   - Ready / Not ready on the check-in board (same as /ready and /notready;
     the only way to check in on the board since the reactions went, Nov 26)
   - the captain's pick menu on the draft board (same as /pick)
@@ -43,7 +45,9 @@ class _Persistent(nextcord.ui.View):
 
 
 class QueueButtons(_Persistent):
-	"""Under every queue update: Join = /add, Leave = /remove (all queues here)."""
+	"""Under every queue update: Join = /add, Leave = /remove (all queues here),
+	Allow offline = /allow_offline, Auto ready = /auto_ready (a second press
+	switches it off). The last two answer privately, like their commands."""
 
 	@nextcord.ui.button(label="Join", style=nextcord.ButtonStyle.success, custom_id=ids.QUEUE_JOIN)
 	async def join(self, button, interaction) -> None:
@@ -52,6 +56,14 @@ class QueueButtons(_Persistent):
 	@nextcord.ui.button(label="Leave", style=nextcord.ButtonStyle.secondary, custom_id=ids.QUEUE_LEAVE)
 	async def leave(self, button, interaction) -> None:
 		await _slash(interaction, bot.commands.remove, queues=None)
+
+	@nextcord.ui.button(label="Allow offline", emoji="💤", style=nextcord.ButtonStyle.secondary, custom_id=ids.QUEUE_ALLOW_OFFLINE)
+	async def allow_offline(self, button, interaction) -> None:
+		await _slash(interaction, bot.commands.allow_offline)
+
+	@nextcord.ui.button(label="Auto ready", emoji="⚡", style=nextcord.ButtonStyle.secondary, custom_id=ids.QUEUE_AUTO_READY)
+	async def auto_ready(self, button, interaction) -> None:
+		await _slash(interaction, bot.commands.auto_ready, toggle=True)
 
 
 class CheckInButtons(_Persistent):
