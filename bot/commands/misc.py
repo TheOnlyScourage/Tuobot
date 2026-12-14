@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-__all__ = ['expire', 'switch_dms', 'cointoss', 'set_nick']
+__all__ = ['expire', 'allow_offline', 'auto_ready', 'switch_dms', 'cointoss', 'set_nick']
 
 from time import time
 from datetime import timedelta
@@ -8,16 +8,67 @@ from random import randint
 
 from nextcord import DiscordException
 
-from core.utils import seconds_to_str
+from core.utils import seconds_to_str, ok_embed, parse_duration
 from core.database import db
 
 import bot
 
 MAX_EXPIRE_TIME = timedelta(hours=12)
+AUTO_READY_DEFAULT = timedelta(minutes=10)
+_AUTO_READY_OFF = ('off', 'cancel', 'stop', '0')
 
-# (auto_ready, default_expire and allow_offline used to live here too. Nothing
-# called them: /auto_ready and /allow_offline are written inline in
-# bot/context/slash/commands.py, and default_expire had no command at all.)
+# (default_expire used to live here too; it never had a command.)
+
+
+async def allow_offline(ctx: bot.Context) -> None:
+	"""/allow_offline and the Allow offline button under every queue update:
+	switch the caller's offline immunity (going offline or idle won't remove
+	them from the queues) until their next match. Answered privately."""
+	user_id = ctx.author.id
+	if user_id in bot.allow_offline:
+		bot.allow_offline.remove(user_id)
+		msg = "Your offline immunity is **off**."
+	else:
+		bot.allow_offline.append(user_id)
+		msg = "Your offline immunity is **on** until the next match."
+	await ctx.ignore(embed=ok_embed(msg))
+
+
+async def auto_ready(ctx: bot.Context, duration: str | None = None, toggle: bool = False) -> None:
+	"""/auto_ready and the Auto ready button under every queue update: check
+	the caller in to their next match automatically, for `duration` (10 minutes
+	by default, never past the queue's max_auto_ready). 'off' switches it off,
+	and so does the button (toggle=True) when it's already on. Answered
+	privately."""
+	user_id = ctx.author.id
+	if (toggle and user_id in bot.auto_ready) or (duration and duration.strip().lower() in _AUTO_READY_OFF):
+		bot.auto_ready.pop(user_id, None)
+		await ctx.ignore(embed=ok_embed("Auto-ready is **off**."))
+		return
+
+	limit = ctx.qc.cfg.max_auto_ready or None
+	if duration:
+		try:
+			parsed = parse_duration(duration)
+		except ValueError:
+			parsed = None
+		# 'inf' parses to the int 0, not a timedelta, and used to crash here.
+		if not isinstance(parsed, timedelta) or not parsed:
+			raise bot.Exc.ValueError("Invalid duration format. Try: 10m, 1h, 01:30:00 — or off.")
+		seconds = parsed.total_seconds()
+		if limit and seconds > limit:
+			raise bot.Exc.ValueError(
+				f"Auto ready limit is {timedelta(seconds=int(limit))}. Use a shorter duration."
+			)
+	else:
+		# The default (and the button) fits under the queue's limit instead of erroring.
+		seconds = min(AUTO_READY_DEFAULT.total_seconds(), limit or AUTO_READY_DEFAULT.total_seconds())
+
+	bot.auto_ready[user_id] = time() + seconds
+	msg = f"During next **{timedelta(seconds=int(seconds))}** your match participation will be confirmed automatically."
+	if toggle:
+		msg += "\nPress **Auto ready** again to turn it off."
+	await ctx.ignore(embed=ok_embed(msg))
 
 
 async def expire(ctx: bot.Context, duration: timedelta | None = None) -> None:
