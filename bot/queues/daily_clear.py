@@ -11,6 +11,10 @@ clear itself mirrors QueueChannel.remove_members' bookkeeping — pop from every
 queue AND the standby list, cancel expire timers, drop emptied queues from
 bot.active_queues — but deliberately posts its own single notice instead of
 the per-player "removed from all queues" lines. Active matches are untouched.
+
+It also resets everyone's offline immunity (/allow_offline, Dec 2026), so each
+day starts fresh: immunity lasts until the next match, and a player who never
+got one used to carry it into the next day.
 """
 from __future__ import annotations
 
@@ -85,6 +89,23 @@ class DailyClear:
 				).format(hour=QUEUE_CLEAR_HOUR, n=len(removed)))
 			except Exception as e:
 				log.error(f"[daily_clear] notice failed for channel {qc.id}: {e}")
+
+		try:
+			self._reset_offline_immunity()
+		except Exception as e:
+			log.error(f"[daily_clear] resetting offline immunity failed: {e}")
+
+	@staticmethod
+	def _reset_offline_immunity() -> None:
+		"""End everyone's offline immunity, so each day starts fresh. Players in
+		a match keep theirs: a check-in still running hands it back if it fails,
+		and completing one ends it anyway (CheckIn._finish)."""
+		in_match = {p.id for m in bot.active_matches for p in m.players}
+		dropped = [uid for uid in bot.allow_offline if uid not in in_match]
+		if not dropped:
+			return
+		bot.allow_offline[:] = [uid for uid in bot.allow_offline if uid in in_match]
+		log.info(f"[daily_clear] reset offline immunity for {len(dropped)} player(s)")
 
 	@staticmethod
 	def _clear_channel(qc) -> list:
