@@ -202,10 +202,17 @@ def test_renamed_commands():
 
 
 def test_auto_ready_can_be_switched_off_and_rejects_inf():
-	code = _code(_func(_tree("bot/context/slash/commands.py"), "_auto_ready"))
-	assert "'off'" in code and "bot.auto_ready.pop(" in code
+	# /auto_ready and the Auto ready button share bot.commands.auto_ready (Dec 2026).
+	tree = _tree("bot/commands/misc.py")
+	off_words = next(
+		ast.literal_eval(n.value) for n in tree.body
+		if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "_AUTO_READY_OFF" for t in n.targets)
+	)
+	assert "off" in off_words
+	code = _code(_func(tree, "auto_ready"))
+	assert "_AUTO_READY_OFF" in code and "bot.auto_ready.pop(" in code
 	# parse_duration('inf') returns the int 0, which used to crash .total_seconds()
-	assert "isinstance(parsed, _td)" in code
+	assert "isinstance(parsed, timedelta)" in code
 
 
 def test_nick_reads_the_rating_channel_and_respects_rating_nicks():
