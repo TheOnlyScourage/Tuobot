@@ -53,7 +53,7 @@ class QueueButtons(_Persistent):
 	async def join(self, button, interaction) -> None:
 		await _slash(interaction, bot.commands.add, queues=None)
 
-	@nextcord.ui.button(label="Leave", style=nextcord.ButtonStyle.secondary, custom_id=ids.QUEUE_LEAVE)
+	@nextcord.ui.button(label="Leave", style=nextcord.ButtonStyle.danger, custom_id=ids.QUEUE_LEAVE)
 	async def leave(self, button, interaction) -> None:
 		await _slash(interaction, bot.commands.remove, queues=None)
 
