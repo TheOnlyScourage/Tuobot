@@ -217,6 +217,15 @@ class CheckIn:
 		for p in (p for p in self.m.players if p.id in bot.auto_ready.keys()):
 			bot.auto_ready.pop(p.id)
 
+		# Offline immunity lasts "until the next match", and it's under way now.
+		# It rode through check-in so a failed one keeps it (PickupQueue.start);
+		# before Dec 2026 it never ended at all. A player a higher-priority
+		# queue still holds keeps it for that queue, as queue_started promises.
+		still_queued = {p.id for q in bot.active_queues for p in q.queue}
+		for p in self.m.players:
+			if p.id in bot.allow_offline and p.id not in still_queued:
+				bot.allow_offline.remove(p.id)
+
 		await self.m.next_state(ctx)
 
 	async def set_ready(self, ctx: bot.Context, member: Member, ready: bool) -> None:
