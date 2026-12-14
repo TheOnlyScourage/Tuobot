@@ -23,14 +23,15 @@ _AUTO_READY_OFF = ('off', 'cancel', 'stop', '0')
 async def allow_offline(ctx: bot.Context) -> None:
 	"""/allow_offline and the Allow offline button under every queue update:
 	switch the caller's offline immunity (going offline or idle won't remove
-	them from the queues) until their next match. Answered privately."""
+	them from the queues) until their next match, or the daily queue reset
+	(bot/queues/daily_clear.py). Answered privately."""
 	user_id = ctx.author.id
 	if user_id in bot.allow_offline:
 		bot.allow_offline.remove(user_id)
 		msg = "Your offline immunity is **off**."
 	else:
 		bot.allow_offline.append(user_id)
-		msg = "Your offline immunity is **on** until the next match."
+		msg = "Your offline immunity is **on** until the next match or the daily queue reset."
 	await ctx.ignore(embed=ok_embed(msg))
 
 
