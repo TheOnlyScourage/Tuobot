@@ -463,7 +463,7 @@ async def _stats_nuclear_option(
 		confirm: bool = SlashOption(**_CONFIRM)
 ) -> None:
 	if await _confirm_or_explain(interaction, confirm, (
-		"☢️ This **permanently erases** every rating and the entire all-time match history of this channel."
+		"☢️ This **permanently erases** every rating, the entire all-time match history and the saved season podiums of this channel."
 	)):
 		await run_slash(bot.commands.stats_nuclear_option, interaction=interaction)
 
@@ -713,6 +713,16 @@ async def _season_start(
 		interaction: Interaction
 ) -> None: await run_slash(bot.commands.season_start, interaction=interaction)
 
+
+
+@groups.admin_stats.subcommand(name='podium', description="Show a finished season's top three and champions. Admins can fill in the top three.")
+async def _podium(
+		interaction: Interaction,
+		season: int = SlashOption(description="Season number.", min_value=0),
+		first: Member = SlashOption(required=False, verify=False, description="Admin: who finished 1st in the standings."),
+		second: Member = SlashOption(required=False, verify=False, description="Admin: who finished 2nd."),
+		third: Member = SlashOption(required=False, verify=False, description="Admin: who finished 3rd."),
+) -> None: await run_slash(bot.commands.podium, interaction=interaction, season=season, first=first, second=second, third=third)
 
 
 @dc.slash_command(name='don', description='Don.', **guild_kwargs)
