@@ -97,14 +97,18 @@ class DailyClear:
 
 	@staticmethod
 	def _reset_offline_immunity() -> None:
-		"""End everyone's offline immunity, so each day starts fresh. Players in
-		a match keep theirs: a check-in still running hands it back if it fails,
-		and completing one ends it anyway (CheckIn._finish)."""
-		in_match = {p.id for m in bot.active_matches for p in m.players}
-		dropped = [uid for uid in bot.allow_offline if uid not in in_match]
+		"""End everyone's offline immunity, so each day starts fresh. Players
+		whose match is still checking in keep theirs: a failed check-in puts
+		them back in the queue with it, and completing one ends it anyway
+		(CheckIn._finish). Past check-in nobody is spared: someone mid-1v1 only
+		still has it for a 6v6 queue that this sweep just emptied."""
+		checking_in = {
+			p.id for m in bot.active_matches if m.state in (m.INIT, m.CHECK_IN) for p in m.players
+		}
+		dropped = [uid for uid in bot.allow_offline if uid not in checking_in]
 		if not dropped:
 			return
-		bot.allow_offline[:] = [uid for uid in bot.allow_offline if uid in in_match]
+		bot.allow_offline[:] = [uid for uid in bot.allow_offline if uid in checking_in]
 		log.info(f"[daily_clear] reset offline immunity for {len(dropped)} player(s)")
 
 	@staticmethod
