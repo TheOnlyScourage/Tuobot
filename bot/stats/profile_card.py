@@ -22,6 +22,9 @@ Card anatomy (900x300):
     painted frame (assets/frame_<style>.png) instead of the accent ring:
     bronze 50, silver 100, gold 250, gold with the Snitch 500, crowned
     champion 1000
+  - season honors: a shelf under the card (one more strip of SHELF_H pixels)
+    with a gem for every season won and a medal for every top-three finish;
+    players with neither keep the plain card
 
 Rendering note: Pillow's ImageDraw does NOT alpha-blend — drawing an RGBA
 colour writes that alpha into the pixels instead of compositing. Every
@@ -97,6 +100,18 @@ def regalia_style(career_matches: int) -> str | None:
 		if career_matches >= threshold:
 			return style
 	return None
+
+# ── Season honors shelf ──────────────────────────────────────────────────────
+# A season's champions are the six who won its final. Their gem is the icon of
+# the role they got for it ("S3: Champion"), passed in as bytes by the command.
+# The top three of a season's final standings get a medal, drawn here.
+SHELF_H = 58
+SHELF_LEFT, SHELF_RIGHT = 190, 884   # starts at the card's text column
+# (icon, font size, gap between honors): whichever needs the fewest rows is
+# used, the biggest first.
+SHELF_SIZES = ((44, 20, 18), (38, 17, 14), (32, 15, 12))
+MEDAL_COLOURS = {1: (255, 203, 64), 2: (200, 208, 218), 3: (205, 127, 50)}
+GEM_COLOUR = (120, 205, 250)         # a gem without an icon or role colour
 
 # Default font location: <repo root>/assets/fonts
 _FONT_DIR = Path(__file__).resolve().parents[2] / 'assets' / 'fonts'
@@ -302,6 +317,115 @@ def _paste_avatar(card, draw, avatar_bytes, nick, accent, bold, radius=AVATAR_R,
 		draw.ellipse(box, outline=accent, width=4)
 
 
+def _shade(colour, amount: float):
+	"""Towards white (amount > 0) or black (amount < 0)."""
+	target = 255 if amount > 0 else 0
+	return tuple(round(c + (target - c) * abs(amount)) for c in colour)
+
+
+@lru_cache(maxsize=64)
+def _drawn_gem(colour, size: int) -> Image.Image:
+	"""A cut gem in one colour: for a champion role without its own icon, or
+	when Discord can't be reached for it. Drawn at 4x and scaled down, since
+	ImageDraw's edges aren't smooth."""
+	k = size * 4 / 100
+	art = Image.new('RGBA', (size * 4, size * 4), (0, 0, 0, 0))
+	d = ImageDraw.Draw(art)
+	a, b, c, e = (24, 14), (50, 14), (76, 14), (96, 38)          # table, then the right point
+	f, g, h, tip = (4, 38), (32, 38), (68, 38), (50, 92)
+	for points, amount in (
+		((a, f, g), .15), ((a, b, g), .55), ((b, g, h), .8), ((b, c, h), .4), ((c, h, e), -.05),
+		((f, g, tip), -.1), ((g, h, tip), .3), ((h, e, tip), -.35),
+	):
+		d.polygon([(x * k, y * k) for x, y in points], fill=_shade(colour, amount))
+	return art.resize((size, size), Image.Resampling.LANCZOS)
+
+
+@lru_cache(maxsize=32)
+def _medal(place: int, size: int, font_path: str) -> Image.Image:
+	"""A podium medal: a numbered disc on a ribbon."""
+	metal = MEDAL_COLOURS.get(place, MEDAL_COLOURS[3])
+	s = size * 4
+	k = s / 100
+	art = Image.new('RGBA', (s, s), (0, 0, 0, 0))
+	d = ImageDraw.Draw(art)
+	for points, colour in (
+		(((22, 2), (44, 2), (60, 42), (40, 46)), (176, 42, 55)),
+		(((78, 2), (56, 2), (40, 42), (60, 46)), (222, 72, 84)),
+	):
+		d.polygon([(x * k, y * k) for x, y in points], fill=colour)
+	d.ellipse([v * k for v in (20, 36, 80, 96)], fill=_shade(metal, -.35))
+	d.ellipse([v * k for v in (24, 40, 76, 92)], fill=metal)
+	d.ellipse([v * k for v in (30, 46, 70, 86)], fill=_shade(metal, .35))
+	d.text((50 * k, 66 * k), str(place), font=_font(font_path, round(32 * k)), fill=_shade(metal, -.65), anchor='mm')
+	return art.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def _honor_icon(honor: dict, size: int, font_path: str) -> Image.Image:
+	"""The picture for one honor: a medal, the champion role's own gem, or a
+	drawn gem in the role's colour."""
+	if honor['place']:
+		return _medal(honor['place'], size, font_path)
+	if honor.get('icon'):
+		try:
+			gem = Image.open(io.BytesIO(honor['icon'])).convert('RGBA')
+			gem.thumbnail((size, size), Image.Resampling.LANCZOS)
+			if gem.width < size and gem.height < size:  # a small upload: thumbnail() only shrinks
+				scale = size / max(gem.size)
+				gem = gem.resize((round(gem.width * scale), round(gem.height * scale)), Image.Resampling.LANCZOS)
+			square = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+			square.paste(gem, ((size - gem.width) // 2, (size - gem.height) // 2))
+			return square
+		except Exception as e:
+			warnings.warn(f"[profile_card] unreadable icon for S{honor['season']}: {e!r}", stacklevel=2)
+	return _drawn_gem(tuple(honor.get('colour') or GEM_COLOUR), size)
+
+
+def shelf_rows(widths, gap: int, room: int) -> list[list[int]]:
+	"""Split honors into rows: indexes of `widths` (gap-separated, in order)
+	so that every row fits in `room`."""
+	rows, used = [], 0
+	for i, w in enumerate(widths):
+		if rows and used + gap + w <= room:
+			rows[-1].append(i)
+			used += gap + w
+		else:
+			rows.append([i])
+			used = w
+	return rows
+
+
+def _add_shelf(card: Image.Image, honors, accent, bg_bottom, regular, bold) -> Image.Image:
+	"""The finished card with the season honors under it (see SHELF_SIZES)."""
+	probe = ImageDraw.Draw(card)
+	labels = [f"S{h['season']}" for h in honors]
+	options = []
+	for icon, font_size, gap in SHELF_SIZES:
+		font = bold(font_size)
+		widths = [icon + 5 + probe.textlength(text, font=font) for text in labels]
+		options.append((shelf_rows(widths, gap, SHELF_RIGHT - SHELF_LEFT), icon, font, gap, widths))
+	rows, icon, font, gap, widths = min(options, key=lambda o: len(o[0]))  # the first of equals is the biggest
+	pitch = icon + 8
+	height = max(SHELF_H, len(rows) * pitch + 12)
+
+	tall = Image.new('RGBA', (CARD_W, CARD_H + height), (*_shade(bg_bottom, .07), 255))
+	tall.paste(card, (0, 0))
+	draw = ImageDraw.Draw(tall)
+	draw.line((0, CARD_H, CARD_W, CARD_H), fill=_shade(accent, -.35), width=2)
+	gems = sum(1 for h in honors if not h['place'])
+	title = "SEASON CHAMPION" if gems == len(honors) else "SEASON HONORS" if gems else "SEASON PODIUM"
+	middle = CARD_H + 1 + height / 2
+	draw.text((16, middle), title, font=regular(15), fill=GREY, anchor='lm')
+	top = middle - len(rows) * pitch / 2 + pitch / 2
+	for n, row in enumerate(rows):
+		x, y = SHELF_LEFT, top + n * pitch
+		for i in row:
+			tall.alpha_composite(_honor_icon(honors[i], icon, font.path), (round(x), round(y - icon / 2)))
+			draw.text((x + icon + 5, y), labels[i], font=font, fill=WHITE, anchor='lm')
+			x += widths[i] + gap
+	return tall
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 #  The card
 # ══════════════════════════════════════════════════════════════════════════════
@@ -312,7 +436,7 @@ def render_profile_card(
 	peak: int | None = None, best_streak: int | None = None, history=(),
 	teammate=None, nemesis=None, avatar_bytes: bytes | None = None,
 	emblem_bytes: bytes | None = None, career_matches: int = 0,
-	footnote: str | None = None, font_dir: Path | None = None,
+	footnote: str | None = None, honors=(), font_dir: Path | None = None,
 ) -> bytes:
 	"""Render the card; returns PNG bytes. All stats are ALL-TIME (across
 	seasons) except `rating`/`streak`, which are the player's current state.
@@ -327,6 +451,9 @@ def render_profile_card(
 	             the avatar: bronze 50 → silver 100 → gold 250 → gold with
 	             the Snitch 500 → crowned champion 1000 (none below 50)
 	footnote:    bottom-left stamp, e.g. "Since Mar 2026 • 214 ranked matches"
+	honors:      season honors in display order, dicts of season, place (1-3 for
+	             a medal, None for a champion's gem), icon (the champion role's
+	             image bytes) and colour (its RGB); any at all add the shelf
 	"""
 	font_dir = Path(font_dir) if font_dir else _FONT_DIR
 	regular, bold = _fonts(font_dir)
@@ -463,6 +590,9 @@ def render_profile_card(
 	if frame is not None:
 		half = FRAME_SIZE // 2
 		card.alpha_composite(frame, (AVATAR_CENTRE[0] - half, AVATAR_CENTRE[1] - half))
+
+	if honors:
+		card = _add_shelf(card, list(honors), accent, bg_bottom, regular, bold)
 
 	buf = io.BytesIO()
 	card.convert('RGB').save(buf, format='PNG')
