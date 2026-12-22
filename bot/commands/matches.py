@@ -3,14 +3,16 @@ from __future__ import annotations
 __all__ = [
 	'show_matches', 'show_teams', 'set_ready', 'sub_me', 'sub_auto', 'sub_for', 'put',
 	'sub_force', 'pick', 'pick_by_id', 'report_admin', 'report', 'confirm_loss', 'report_manual',
-	'force_checkin', 'swap_players'
+	'force_checkin', 'swap_players', 'rematch'
 ]
 
+from time import time
 from nextcord import Member
 from typing import List  # noqa: UP035
 from functools import wraps
 
-from core.utils import find, get_nick
+from core.database import db
+from core.utils import find, get_nick, ok_embed
 
 import bot
 from bot.buttons import ConfirmLoss
@@ -401,3 +403,51 @@ async def swap_players(ctx: bot.Context, player1: Member, player2: Member) -> No
 		"Neither player is in an active match, and they\u2019re not both queued together. "
 		"Nothing to swap."
 	))
+
+
+# Rematch offers waiting for the other player: {both player ids: (who asked, when)}
+_rematch_offers: dict[frozenset, tuple] = {}
+_REMATCH_WINDOW = 5 * 60
+
+
+async def rematch(ctx: bot.Context, match_id: int | None) -> None:
+	"""The Rematch button under a 1v1 result. The first player to press it asks
+	the other. When that one presses it too, within 5 minutes, their next match
+	starts at once: both were just here, so both are checked in already."""
+	row = await db.select_one(['queue_id'], 'qc_matches', where={'match_id': match_id, 'channel_id': ctx.qc.id})
+	queue = find(lambda q: q.id == row['queue_id'], ctx.qc.queues) if row else None
+	pair = frozenset(r['user_id'] for r in await db.select(['user_id'], 'qc_player_matches', where={'match_id': match_id}))
+	if queue is None or len(pair) != 2:
+		raise bot.Exc.NotFoundError(ctx.qc.gt("That match can't be replayed. Press **Join** to queue instead."))
+	if ctx.author.id not in pair:
+		raise bot.Exc.PermissionError(ctx.qc.gt("Only the two players of that match can ask for a rematch."))
+	other = ctx.channel.guild.get_member(next(i for i in pair if i != ctx.author.id))
+	if other is None:
+		raise bot.Exc.NotFoundError(ctx.qc.gt("Your opponent isn't on this server anymore."))
+
+	# The same rules as joining the queue: not banned, not in a match already.
+	await ctx.qc.check_allowed_to_add(ctx, ctx.author, queue=queue)
+	try:
+		await ctx.qc.check_allowed_to_add(ctx, other, queue=queue)
+	except bot.Exc.PubobotException:
+		raise bot.Exc.MatchStateError(ctx.qc.gt(
+			"{player} can't play right now: they're in another match, or not allowed to queue."
+		).format(player=get_nick(other))) from None
+
+	# Nothing is awaited from here to the start, so two presses can't cross.
+	now = time()
+	for key in [k for k, (_, at) in _rematch_offers.items() if now - at > _REMATCH_WINDOW]:
+		del _rematch_offers[key]
+	asked_by, _ = _rematch_offers.get(pair, (None, None))
+	if asked_by == ctx.author.id:
+		await ctx.ignore(embed=ok_embed(ctx.qc.gt("Waiting for {player} to press **Rematch** too.").format(player=other.mention)))
+	elif asked_by is None:
+		_rematch_offers[pair] = (ctx.author.id, now)
+		await ctx.notice(ctx.qc.gt(
+			"🔁 {other}, **{player}** wants a rematch! Press **Rematch** on the result within 5 minutes to accept."
+		).format(other=other.mention, player=get_nick(ctx.author)))
+	else:
+		del _rematch_offers[pair]
+		bot.auto_ready.update(dict.fromkeys(pair, now + 60))
+		await queue.start(ctx, players=[other, ctx.author])
+		await ctx.notice(ctx.qc.gt("🔁 Rematch on: {p1} vs {p2}!").format(p1=other.mention, p2=ctx.author.mention))
