@@ -179,16 +179,19 @@ def test_queue_limit_caps_the_button_and_rejects_longer_typed_times():
 	assert 110 < fake_bot.auto_ready[7] - time.time() <= 120
 
 # ── offline immunity ends with the next match (Dec 2026) ─────────────────────
-# It always said "until the next match" but never ended: PickupQueue.start
-# hands it back after the match is created (so a failed check-in keeps it) and
-# nothing cleared it later.
+# PickupQueue.start hands it back after the match is created, so a failed
+# check-in keeps it. An ordinary full match then ended it, but two cases never
+# did: a queue with check-in off, and a match a mod started early with fewer
+# players than the queue holds.
 
 def test_check_in_completing_ends_immunity_and_auto_ready():
 	fn = _func(_class(_tree("bot/match/check_in.py"), "CheckIn"), "_finish")
 	p1, p2, p3, p4 = (types.SimpleNamespace(id=i) for i in (1, 2, 3, 4))
+	priority = lambda n: types.SimpleNamespace(priority=n)  # noqa: E731
+	six = types.SimpleNamespace(queue=[p4], standby=[], cfg=priority(100))  # p4 still waits for the 6v6
 	fake_bot = types.SimpleNamespace(
 		auto_ready={1: 9e9, 2: 9e9, 99: 9e9}, allow_offline=[1, 3, 4, 99],
-		active_queues=[types.SimpleNamespace(queue=[p4])],  # p4: still held by a higher-priority queue
+		active_queues=[six], queue_channels={6: types.SimpleNamespace(queues=[six])},
 	)
 	ns = {"bot": fake_bot, "DiscordException": Exception}
 	code = compile(
@@ -201,12 +204,18 @@ def test_check_in_completing_ends_immunity_and_auto_ready():
 	async def next_state(ctx):
 		steps.append(ctx)
 
+	async def start_next():  # the next match, if standby filled the queue (test_review_fixes.py)
+		pass
+
 	me = types.SimpleNamespace(
 		ready_players=set(), ready_order=[p1], message=None,
-		m=types.SimpleNamespace(players=[p1, p2, p3, p4], next_state=next_state),
+		m=types.SimpleNamespace(
+			players=[p1, p2, p3, p4], next_state=next_state,
+			queue=types.SimpleNamespace(cfg=priority(0), start_next=start_next),
+		),
 	)
 	asyncio.run(ns["_finish"](me, "ctx"))
-	assert fake_bot.allow_offline == [4, 99]  # p4 is still queued elsewhere; 99 isn't in this match
+	assert fake_bot.allow_offline == [4, 99]  # p4 is still in the 6v6 queue; 99 isn't in this match
 	assert fake_bot.auto_ready == {99: 9e9}
 	assert steps == ["ctx"]
 
@@ -241,11 +250,12 @@ def _reset_fn(fake_bot, logged):
 	return ns["_reset_offline_immunity"]
 
 
-def test_daily_sweep_resets_immunity_except_players_in_a_match():
+def test_daily_sweep_resets_immunity_except_players_in_a_check_in():
 	in_check_in = types.SimpleNamespace(id=2)
 	immune = [1, 2, 3]
 	fake_bot = types.SimpleNamespace(
-		allow_offline=immune, active_matches=[types.SimpleNamespace(players=[in_check_in])],
+		allow_offline=immune,
+		active_matches=[types.SimpleNamespace(players=[in_check_in], state=1, INIT=0, CHECK_IN=1)],
 	)
 	logged = []
 	_reset_fn(fake_bot, logged)()
