@@ -43,6 +43,7 @@ class Log:
 
 		self.file = open(datetime.datetime.now().strftime("logs/log_%Y-%m-%d-%H:%M"), 'w')  # noqa: SIM115
 		self.loglevel = _log_level(cfg.LOG_LEVEL)
+		self.on_error = None  # called with the text of every error: bot/error_alerts.py
 
 	@staticmethod
 	def display(string):
@@ -87,6 +88,8 @@ class Log:
 	def error(self, data):
 		if self.loglevel <= 4:
 			self.log(data, 'ERROR')
+		if self.on_error:
+			self.on_error(str(data))
 		
 
 def user_input():
