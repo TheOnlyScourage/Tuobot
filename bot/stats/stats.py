@@ -614,6 +614,7 @@ async def wipe_channel(channel_id: int) -> None:
     await db.delete("qc_rating_history", where=where)
     await db.delete("qc_matches",        where=where)
     await db.delete("qc_player_matches", where=where)
+    await db.delete("season_podium",     where=where)
 
 
 async def reset_player(channel_id: int, user_id: int) -> None:
@@ -631,16 +632,18 @@ async def replace_player(channel_id: int, user_id1: int, user_id2: int, new_nick
 
     Ratings and rating history live under the channel's RATING channel (the
     same channel unless `rating_channel` is set); match rows live under the
-    channel itself. All four statements run in one transaction: they used to be
-    separate, so a failure halfway could delete player2's rating without moving
-    player1's onto it."""
+    channel itself, and so do the season podium places. Everything runs in one
+    transaction: the statements used to be separate, so a failure halfway could
+    delete player2's rating without moving player1's onto it."""
     rating_channel_id = rating_channel_id or channel_id
     async with db.transaction() as tx:
         await tx.delete("qc_players", {'channel_id': rating_channel_id, 'user_id': user_id2})
         rated = {'channel_id': rating_channel_id, 'user_id': user_id1}
         await tx.update("qc_players",        {'user_id': user_id2, 'nick': new_nick}, rated)
         await tx.update("qc_rating_history", {'user_id': user_id2}, rated)
-        await tx.update("qc_player_matches", {'user_id': user_id2}, {'channel_id': channel_id, 'user_id': user_id1})
+        played = {'channel_id': channel_id, 'user_id': user_id1}
+        await tx.update("qc_player_matches", {'user_id': user_id2}, played)
+        await tx.update("season_podium",     {'user_id': user_id2, 'nick': new_nick}, played)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -654,6 +657,21 @@ async def qc_stats(channel_id: int) -> dict:
         (channel_id,)
     )
     return dict(total=sum(i['count'] for i in data), queues=data)
+
+
+async def head_to_head(channel_id: int, user_id1: int, user_id2: int) -> tuple[int, int]:
+    """(wins of player 1, wins of player 2) over every 1v1 these two have
+    finished against each other on this channel. Aborts count for nobody."""
+    rows = await db.fetchall(
+        "SELECT m.winner, p1.team FROM qc_player_matches p1 "
+        "JOIN qc_player_matches p2 ON p2.match_id = p1.match_id AND p2.user_id = %s AND p2.team != p1.team "
+        "JOIN qc_matches m ON m.match_id = p1.match_id "
+        "WHERE p1.user_id = %s AND p1.channel_id = %s AND m.winner IS NOT NULL "
+        "AND (SELECT COUNT(*) FROM qc_player_matches p WHERE p.match_id = p1.match_id) = 2",
+        (user_id2, user_id1, channel_id)
+    )
+    wins = sum(1 for r in rows if r['winner'] == r['team'])
+    return wins, len(rows) - wins
 
 
 async def user_stats(channel_id: int, user_id: int) -> dict:
