@@ -281,8 +281,12 @@ class QueueChannel:
 		if not members:
 			return
 
+		# Every queue, not only those with players in them: during a check-in
+		# the queue itself is empty and new joiners wait on its standby list.
+		# Skipping empty queues left someone who went offline (or left the
+		# server) on standby, then in the next queue (Dec 2026).
 		affected = set()
-		for q in (q for q in self.queues if q.length):
+		for q in self.queues:
 			affected.update(q.pop_members(*members))
 
 		# Queue priority can keep a player physically in a queue even when a
@@ -438,7 +442,8 @@ class QueueChannel:
 				duration=seconds_to_str(ban_left)
 			))
 
-		if any((member in m.players for m in bot.active_matches)):
+		starting = (q.starting for qc in bot.queue_channels.values() for q in qc.queues)
+		if any(member in m.players for m in bot.active_matches) or any(member.id in ids for ids in starting):
 			raise bot.Exc.InMatchError(self.gt("You are already in an active match."))
 
 		if queue:
