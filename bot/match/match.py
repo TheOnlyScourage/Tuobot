@@ -517,7 +517,8 @@ class Match:
 		if len(self.states):
 			self.state = self.states.pop(0)
 			if self.state == self.CHECK_IN:
-				await self.check_in.start(ctx)
+				if not await self._yielded_to_bigger_match():
+					await self.check_in.start(ctx)
 			elif self.state == self.DRAFT:
 				await self._priority_cross_queue_cleanup(ctx)
 				await self.draft.start(ctx)
@@ -529,6 +530,19 @@ class Match:
 				await self.final_message(ctx)
 			await self.finish_match(ctx)
 
+	async def _yielded_to_bigger_match(self) -> bool:
+		"""True if this check-in is off because a higher-priority match has one of
+		its players: the 6v6 filled in the same second as this 1v1. The 6v6 frees
+		its players from smaller check-ins when it starts (PickupQueue.start), but
+		this match didn't exist yet then, so they were called to both."""
+		mine = {p.id for p in self.players}
+		my_priority = getattr(self.queue.cfg, "priority", None) or 0
+		for m in list(bot.active_matches):
+			priority = getattr(m.queue.cfg, "priority", None) or 0
+			if priority > my_priority and any(p.id in mine for p in m.players):
+				await m.queue._release_from_lower_check_ins(m.players, priority)
+		return self not in bot.active_matches
+
 	async def _priority_cross_queue_cleanup(self, ctx: bot.Context) -> None:
 		"""Remove this match's players from other queues, respecting priority.
 
@@ -536,8 +550,9 @@ class Match:
 		(DRAFT or WAITING_REPORT for queues without a draft). Players are
 		only removed from queues whose priority is <= this queue's priority.
 		Higher-priority queues keep them, matching the documented behaviour.
-		Also flushes the standby pool back into the queue, since standby
-		only applies during the check-in window.
+		Also moves everyone on standby back into the queue, since standby
+		only applies during the check-in window (CheckIn._finish then starts
+		their match if they fill it).
 		"""
 		if self.casual:  # casual (/recommend) players stay in their queues, always
 			return
@@ -545,21 +560,12 @@ class Match:
 			return
 		self._priority_cleanup_done = True
 
-		# Flush standby back to the queue — standby is over once we leave check-in.
-		if hasattr(self.queue, "standby") and self.queue.standby:
-			flushed = list(self.queue.standby)
-			self.queue.standby = []
-			for p in flushed:
-				if p not in self.queue.queue and len(self.queue.queue) < self.queue.cfg.size:
-					self.queue.queue.append(p)
-			if self.queue.queue and self.queue not in bot.active_queues:
-				bot.active_queues.append(self.queue)
+		self.queue.release_standby()
 
 		my_priority = getattr(self, "_my_priority", None)
 		if my_priority is None:
 			my_priority = getattr(self.queue.cfg, "priority", None) or 0
 
-		player_ids = {p.id for p in self.players}
 		for qc in bot.queue_channels.values():
 			for q in qc.queues:
 				if q is self.queue:
@@ -567,11 +573,13 @@ class Match:
 				q_prio = getattr(q.cfg, "priority", None) or 0
 				if q_prio > my_priority:
 					continue  # higher-priority queue protects its members
-				to_remove = [m for m in q.queue if m.id in player_ids]
-				for m in to_remove:
-					q.queue.remove(m)
+				q.pop_members(*self.players)  # its standby list too
 				if not q.queue and q in bot.active_queues:
 					bot.active_queues.remove(q)
+
+		# Someone who won their spot from standby may be checking in for a smaller
+		# game too: let that go without them, as start() does for the first lineup.
+		await self.queue._release_from_lower_check_ins(self.players, my_priority)
 
 	async def start_waiting_report(self, ctx: bot.Context) -> None:
 		"""Enter the waiting-report stage: drop any unpicked players, post the final
@@ -914,5 +922,8 @@ class Match:
 		except DiscordException:
 			pass
 		bot.active_matches.remove(self)
-		if hasattr(self.queue, 'standby'):
-			self.queue.standby = []
+		# Whoever was standing by for this match's check-in stays queued. Clearing
+		# the list here also wiped the standby of a newer check-in when an old,
+		# forgotten match of the same queue timed out.
+		if self.state in (self.INIT, self.CHECK_IN):
+			self.queue.release_standby()
