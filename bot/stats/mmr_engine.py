@@ -44,12 +44,14 @@ def team_average(ratings_by_id: dict, members: list) -> float:
 	"""Return the average rating across `members`, safe default 1500.
 
 	`ratings_by_id` maps user_id -> the player's row dict (as returned by
-	rating.get_players). We read the 'rating' field, defaulting to 1500.
+	rating.get_players). We read the 'rating' field, defaulting to 1500 when
+	there is none. A rating of 0 is a rating: `or 1500` used to count the
+	lowest player on the ladder as a Gold.
 	"""
 	if not members:
 		return 1500.0
-	vals = [((ratings_by_id.get(m.id) or {}).get('rating') or 1500) for m in members]
-	return sum(vals) / len(vals)
+	vals = [(ratings_by_id.get(m.id) or {}).get('rating') for m in members]
+	return sum(1500 if v is None else v for v in vals) / len(vals)
 
 
 def _streak_multiplier(abs_streak: int) -> float:
