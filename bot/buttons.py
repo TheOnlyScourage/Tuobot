@@ -8,8 +8,10 @@
     the only way to check in on the board since the reactions went, Nov 26)
   - the captain's pick menu on the draft board (same as /pick)
   - We lost / Abort on the match board (same as /report; We lost asks first)
+  - Rematch under a 1v1 result (Dec 2026): once both players have pressed it,
+    their next 1v1 starts without queueing or checking in again
 
-All four are PERSISTENT (see bot/buttons_rules.py): fixed custom ids, and one
+All of them are PERSISTENT (see bot/buttons_rules.py): fixed custom ids, and one
 live instance of each view, added by register() when the bot starts. The copy
 sent with each message is built with prevent_update=False, so nextcord never
 stores it: every press reaches the registered instance, old buttons keep
@@ -119,6 +121,15 @@ class ReportButtons(_Persistent):
 		await _slash(interaction, bot.commands.report, result="abort")
 
 
+class RematchButton(_Persistent):
+	"""Under a 1v1 result. No slash command does this, so it goes through
+	bot.commands.rematch, which works out the two players from the match id."""
+
+	@nextcord.ui.button(label="Rematch", emoji="🔁", style=nextcord.ButtonStyle.primary, custom_id=ids.REMATCH)
+	async def rematch(self, button, interaction) -> None:
+		await _slash(interaction, bot.commands.rematch, match_id=ids.match_id_of(interaction.message))
+
+
 class ConfirmLoss(nextcord.ui.View):
 	"""The private "are you sure?" after We lost. Short-lived and NOT persistent:
 	its buttons get random custom ids, so they can't clash with the ones above."""
@@ -140,7 +151,7 @@ class ConfirmLoss(nextcord.ui.View):
 def register(client) -> None:
 	"""Add the one live instance of each persistent view. Call once, from inside
 	the event loop (nextcord can only build a view while the loop runs)."""
-	for view in (QueueButtons(), CheckInButtons(), DraftPickMenu(), ReportButtons()):
+	for view in (QueueButtons(), CheckInButtons(), DraftPickMenu(), ReportButtons(), RematchButton()):
 		client.add_view(view)
 
 
