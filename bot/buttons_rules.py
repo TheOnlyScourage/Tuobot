@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 """Pure helpers for Tuobot's buttons and menus (bot/buttons.py): the fixed
-custom ids and the draft pick-menu options. No nextcord import, so the test
-suite can load this file directly.
+custom ids, the draft pick-menu options and the match id on a result. No
+nextcord import, so the test suite can load this file directly.
 
 Every button/menu is a PERSISTENT component: its custom_id never changes, one
 handler per id is registered at startup, and a press is routed by WHO pressed
 it (exactly like the matching slash command), never by which message it was
 on. That keeps old buttons working after a redeploy and means no per-message
-state to clean up."""
+state to clean up. The one exception is Rematch: its match is over, so it reads
+the match id printed on the result it sits under (match_id_of)."""
+import re
 
 QUEUE_JOIN = "tuobot:queue:join"
 QUEUE_LEAVE = "tuobot:queue:leave"
@@ -18,15 +20,25 @@ CHECKIN_NOT_READY = "tuobot:checkin:notready"
 DRAFT_PICK = "tuobot:draft:pick"
 REPORT_LOSS = "tuobot:report:loss"
 REPORT_ABORT = "tuobot:report:abort"
+REMATCH = "tuobot:rematch"
 
 ALL_IDS = (
 	QUEUE_JOIN, QUEUE_LEAVE, QUEUE_ALLOW_OFFLINE, QUEUE_AUTO_READY,
-	CHECKIN_READY, CHECKIN_NOT_READY, DRAFT_PICK, REPORT_LOSS, REPORT_ABORT,
+	CHECKIN_READY, CHECKIN_NOT_READY, DRAFT_PICK, REPORT_LOSS, REPORT_ABORT, REMATCH,
 )
 
 # Discord's limits for a select menu.
 MAX_OPTIONS = 25
 MAX_TEXT = 100
+
+
+def match_id_of(message) -> int | None:
+	"""The match a result message is about, from the "Match id: 123" footer that
+	Match.print_rating_results gives it. None if there's no such footer."""
+	for embed in getattr(message, "embeds", None) or ():
+		if found := re.fullmatch(r"Match id: (\d+)", getattr(embed.footer, "text", None) or ""):
+			return int(found[1])
+	return None
 
 
 def _clip(text: str) -> str:
