@@ -23,7 +23,7 @@ from core.utils import find, get, join_and, get_nick
 from core.console import log
 from core.client import dc
 
-from bot.buttons import ReportButtons, maybe
+from bot.buttons import ReportButtons, RematchButton, maybe
 from .check_in import CheckIn
 from .draft import Draft
 from .embeds import Embeds
@@ -297,6 +297,7 @@ class Match:
 		self.winner = None
 		self.scores = [0, 0]
 		self.aborted = False  # set when the match ends via /report abort (recorded, no winner)
+		self.head_to_head = None  # 1v1s: (wins of each player over the other), see _load_head_to_head
 
 		team_names = self.cfg['team_names']
 		team_emojis = self.cfg['team_emojis'] or random.sample(self.TEAM_EMOJIS, 2)
@@ -749,8 +750,13 @@ class Match:
 			from core.console import log
 			log.error(f"[milestones] collection failed for match {self.id}: {e}")
 
-		embed.set_footer(text=f"Match id: {self.id}")
-		await ctx.notice(embed=embed)
+		if self.is_duel:
+			await self._load_head_to_head()  # again: it counts this match now
+			if record := self.embeds.head_to_head():
+				embed.add_field(name=self.gt("All-time record"), value=record, inline=False)
+
+		embed.set_footer(text=f"Match id: {self.id}")  # Rematch reads it: buttons_rules.match_id_of
+		await ctx.notice(embed=embed, **maybe(RematchButton() if self.is_duel else None))
 
 	async def _collect_milestones(self, before: dict, after: dict) -> list[str]:
 		"""Gather the inputs for milestone detection and run the pure detector
@@ -802,9 +808,25 @@ class Match:
 		]
 		return detect_milestones(players)
 
+	@property
+	def is_duel(self) -> bool:
+		"""A real 1v1: not a casual one from /recommend, which leaves no trace."""
+		return not self.casual and len(self.teams[0]) == len(self.teams[1]) == 1
+
+	async def _load_head_to_head(self) -> None:
+		"""How often each of a 1v1's players has beaten the other, for the match
+		board and the result. Best effort: without it they just lack that line."""
+		try:
+			self.head_to_head = await bot.stats.head_to_head(self.qc.id, self.teams[0][0].id, self.teams[1][0].id)
+		except Exception as e:
+			self.head_to_head = None
+			log.error(f"[head_to_head] lookup failed for match {self.id}: {e}")
+
 	async def final_message(self, ctx: bot.Context) -> None:
 		"""Post the match board. While it waits for a result it carries the
 		We lost / Abort buttons (the same as /report)."""
+		if self.is_duel:
+			await self._load_head_to_head()
 		buttons = ReportButtons() if self.state == self.WAITING_REPORT else None
 		try:
 			await ctx.notice(embed=self.embeds.final_message(), **maybe(buttons))
