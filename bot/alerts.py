@@ -6,6 +6,10 @@ Monitors active matches every second.  During the :33–:41 window, the moment
 a draft finishes (match enters WAITING_REPORT) an alert is sent to the queue
 channel warning players not to re-queue yet.  At :42 a "Safe to Queue"
 message is sent — but only if an alert was triggered this hour.
+
+A match already being played when the window opens gets no alert.  Until Dec
+2026 it did: the check asked only whether a match was waiting for its result,
+so at :33 every running match "just completed" a draft that ended long ago.
 """
 
 from datetime import datetime
@@ -19,8 +23,10 @@ from core.console import log
 # { qc_id: {'alert_hour': int, 'safe_sent': bool} }
 _channel_state: dict = {}
 
-# Match IDs that have already fired the alert (prevent double-firing)
-_alerted_match_ids: set = set()
+# IDs of the matches that were already past their draft at the last look, so a
+# draft counts as finished only on the tick it finishes.  None until the first
+# look after a start: matches restored by a redeploy were already being played.
+_past_draft: set | None = None
 
 
 # ── Embed builders ────────────────────────────────────────────────────────
@@ -75,29 +81,26 @@ async def think(frame_time: float) -> None:
     """
     Registered in dc.events['on_think'] by bot/events.py.
 
-    :33–:41  Check every active match; when one enters WAITING_REPORT for
-             the first time this hour, fire the 41 Alert immediately.
+    Always   Note which matches have finished their draft since the last look.
+    :33–:41  Fire the 41 Alert for each of those immediately.
     :42      For every channel that received an alert this hour, send the
              Safe to Queue message (once per hour per channel).
-    :00      Light cleanup — remove completed match IDs from the tracking set.
     """
+    global _past_draft
     if not bot.bot_ready:
         return
+
+    playing = {m.id: m for m in bot.active_matches if m.state == m.WAITING_REPORT}
+    just_drafted = [m for mid, m in playing.items() if _past_draft is not None and mid not in _past_draft]
+    _past_draft = set(playing)
 
     now    = datetime.fromtimestamp(frame_time)
     minute = now.minute
     hour   = now.hour
 
-    # ── :33–:41 : watch for newly completed drafts ────────────────────────
+    # ── :33–:41 : drafts that finished inside the alert window ────────────
     if 33 <= minute <= 41:
-        for m in list(bot.active_matches):
-            if m.id in _alerted_match_ids:
-                continue                          # already alerted for this match
-            if m.state != m.WAITING_REPORT:
-                continue                          # draft not done yet
-
-            # Draft just finished inside the alert window
-            _alerted_match_ids.add(m.id)
+        for m in just_drafted:
             state = _channel_state.setdefault(
                 m.qc.id, {'alert_hour': -1, 'safe_sent': False}
             )
@@ -111,8 +114,3 @@ async def think(frame_time: float) -> None:
             if state['alert_hour'] == hour and not state['safe_sent']:
                 state['safe_sent'] = True
                 await _send_safe(qc_id)
-
-    # ── :00 : clean up completed match IDs ───────────────────────────────
-    elif minute == 0:
-        active_ids = {m.id for m in bot.active_matches}
-        _alerted_match_ids.intersection_update(active_ids)
