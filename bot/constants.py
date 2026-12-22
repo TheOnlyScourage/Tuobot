@@ -30,6 +30,9 @@ Layout:
 # the owner-only commands.)
 OWNER_ID = 310593959506477075
 
+# Who gets a DM when the bot logs an error (bot/error_alerts.py). None = nobody.
+ERROR_DM_USER_ID = OWNER_ID
+
 # ── Snitch coin-toss flavour ─────────────────────────────────────────────────
 # Draft.start() announces the first-pick coin toss (Match.new shuffles the
 # captains) with one of these lines, formatted with {captain} (a mention)
