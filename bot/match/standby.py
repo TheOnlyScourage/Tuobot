@@ -54,25 +54,29 @@ async def pull_standby_into_match(ci: CheckIn, ctx: bot.Context) -> None:
 		)
 		return
 
+	# The ratings first (the embeds need them): the roster changes in one go
+	# below, with nothing to wait for in between. It used to wait on the database
+	# for each player, and if the last Ready arrived meanwhile, the match went on
+	# with players who were on no team and couldn't join anything until it ended.
+	missing = [p.id for p in standby_pool[:_MAX_STANDBY_PULL] if p.id not in match.ratings]
+	rows = []
+	if missing:
+		try:
+			rows = await match.qc.rating.get_players(missing)
+		except Exception as exc:
+			log.error(f"[standby] rating fetch failed for {missing}: {exc}")
+	if ci._closing:  # everyone got ready while we asked: no spots left to race for
+		return
+	match.ratings.update({row['user_id']: row['rating'] for row in rows if row['rating'] is not None})
+
 	added = []
-	for in_player in standby_pool[:_MAX_STANDBY_PULL]:
+	for in_player in list(match.queue.standby)[:_MAX_STANDBY_PULL]:
 		if in_player in match.players:
 			continue
+		match.queue.standby.remove(in_player)
 		match.players.append(in_player)
-		try:
-			match.queue.standby.remove(in_player)
-		except ValueError:
-			pass
+		match.ratings.setdefault(in_player.id, 1500)  # no rating found
 		added.append(in_player)
-
-		# Make sure ratings dict has the new player so embeds don't KeyError
-		if in_player.id not in match.ratings:
-			try:
-				rows = await match.qc.rating.get_players([in_player.id])
-				match.ratings[in_player.id] = (rows[0]['rating'] if rows else 1500) or 1500
-			except Exception as exc:
-				log.error(f"[standby] rating fetch failed for {in_player.id}: {exc}")
-				match.ratings.setdefault(in_player.id, 1500)
 
 		# Honour auto-ready preference for standby joiners
 		if in_player.id in bot.auto_ready:
@@ -187,15 +191,8 @@ async def finalize_race_results(ci: CheckIn, ctx: bot.Context) -> None:
 		# on none, so registration filed the winner as team 1 (Nov 2026 audit).
 		match.init_teams(match.cfg['pick_teams'])
 
-	# Clear offline-immunity for players who made the final roster, mirroring
-	# what queue_channel.queue_started() does for normally-filled matches.
-	# Without this, a player pulled in from standby keeps allow_offline set
-	# after their match, because the standby path never goes through
-	# queue_started. Losers are intentionally NOT cleared — they're back on
-	# standby waiting, so their immunity should persist like anyone else's.
-	for p in kept:
-		if p.id in bot.allow_offline:
-			bot.allow_offline.remove(p.id)
+	# (Offline immunity ends in ci._finish() below, for the final roster only:
+	# whoever goes back to standby is still waiting and keeps theirs.)
 
 	if losers:
 		await ci._safe_notice(ctx, match.gt(
