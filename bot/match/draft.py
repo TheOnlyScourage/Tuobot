@@ -195,7 +195,8 @@ class Draft:
 
 	def _swap_in(self, player1: Member, player2: Member) -> None:
 		"""Put player2 exactly where player1 was: same team slot (captain slot
-		included), the roster, and the check-in state. player2 starts NOT ready.
+		included), the roster, the check-in state and the game-code prompts.
+		player2 starts NOT ready.
 		Leaving player1 in the ready set let the standby race finalizer seat
 		them again, after which every draft board render crashed."""
 		team = find(lambda t: player1 in t, self.m.teams)
@@ -212,6 +213,8 @@ class Draft:
 		ci.discarded_players.discard(player1)
 		if player1 in ci.ready_order:
 			ci.ready_order.remove(player1)
+		if self.m.party_code:
+			self.m.party_code.replace_player(player1, player2)
 
 	async def sub_auto(self, ctx: bot.Context, author: Member) -> None:
 		"""Substitute the caller with the next available queued player, who takes
