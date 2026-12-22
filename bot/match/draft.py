@@ -180,9 +180,14 @@ class Draft:
 			raise bot.Exc.PermissionError(self.m.gt("Specified player is not looking for a substitute."))
 
 		self._swap_in(player1, player2)
-		await self._refresh_ratings()
+		# Off this channel's queues in the same instant, before anything is
+		# waited for: the last Ready can end a race for the spots right now, and
+		# if player2 is one too many they go back on standby. Taking them off
+		# the queues after that left them with nothing (Dec 2026).
 		await self.m.qc.remove_members(player2, ctx=ctx)
-		await bot.remove_players(player2, reason="pickup started")
+		await self._refresh_ratings()
+		if player2 in self.m.players:
+			await bot.remove_players(player2, reason="pickup started", skip=self.m.qc)
 
 		if self.m.state == self.m.CHECK_IN:
 			# Was refresh() with no ctx: a TypeError AFTER the swap, so the
