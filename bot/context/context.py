@@ -29,9 +29,11 @@ class Context:
 		self.channel = channel
 		self.author = author
 
-	async def get_member(self, mention) -> Member:
-		if type(mention) is Member:
-			return mention
+	async def get_member(self, mention) -> Member | None:
+		if not isinstance(mention, str):
+			# From a player option. Someone who isn't on the server (anymore)
+			# arrives as a User there: "not found" instead of a TypeError.
+			return mention if type(mention) is Member else None
 		elif highlight := re.match(r"<@!?(\d+)>", mention):
 			return self.channel.guild.get_member(int(highlight.group(1)))
 		elif mask := re.match(r"^(\w+)@(\d{5,20})$", mention):
