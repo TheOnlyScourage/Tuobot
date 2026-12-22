@@ -75,6 +75,17 @@ async def sub_for(ctx: bot.Context, player: Member) -> None:
 	await match.draft.sub_for(ctx, player, ctx.author)
 
 
+async def _call_to_check_in(ctx: bot.Context, match: bot.Match, player: Member) -> None:
+	"""Someone brought in during check-in still has to press Ready, and editing
+	the board never pings anyone, so call them by name. (This also answers the
+	slash command: /match sub_player during check-in only edited the board, so
+	the mod saw "The application did not respond" although it had worked.)"""
+	if match.state == match.CHECK_IN:
+		await ctx.notice(ctx.qc.gt(
+			"{player}, you're in the **{queue}** match now. Press **Ready** on the check-in message!"
+		).format(player=player.mention, queue=match.queue.name))
+
+
 async def sub_force(ctx: bot.Context, player1: Member, player2: Member) -> None:
 	"""Substitute player1 out for player2 in the active match.
 
@@ -105,6 +116,7 @@ async def sub_force(ctx: bot.Context, player1: Member, player2: Member) -> None:
 	# Always register as fill-in: team loss → player1 takes the hit.
 	if team_idx is not None:
 		match.fill_subs[player2.id] = (player1.id, team_idx)
+	await _call_to_check_in(ctx, match, player2)
 
 
 @author_match
@@ -287,10 +299,11 @@ async def swap_players(ctx: bot.Context, player1: Member, player2: Member) -> No
 	   Swap their positions across teams (or move one in/out of unpicked pool).
 	   No rating side-effects.
 
-	Mode B — One player is in an active match, the other is NOT in any match
-	   AND NOT in any queue:
-	   Bring the outsider in, send the insider out. Clean swap, no penalty
-	   redirect (use /match sub_player for the penalty-on-original semantics).
+	Mode B — One player is in an active match, the other is NOT in any match:
+	   Bring the outsider in (out of any queue they're in, on any channel), send
+	   the insider out. During check-in the outsider starts not ready. Clean
+	   swap, no penalty redirect (use /match sub_player for the
+	   penalty-on-original semantics).
 
 	Mode C — Neither is in any match (both are just queued/idle):
 	   Swap their positions in the queue if both are queued, otherwise error.
@@ -355,37 +368,13 @@ async def swap_players(ctx: bot.Context, player1: Member, player2: Member) -> No
 				f"**{outsider.display_name}** is already in an active match."
 			))
 
-		# Pull outsider out of any queues so they don't double-add
-		for q in ctx.qc.queues:
-			if q.is_added(outsider):
-				q.pop_members(outsider)
-
-		# Find insider's slot in the match and replace
-		loc = next(((t, t.index(insider)) for t in match.teams if insider in t), None)
-		if loc is None:
-			raise bot.Exc.NotFoundError(ctx.qc.gt(
-				f"Could not locate **{get_nick(insider)}** in the match."
-			))
-		team_obj, idx = loc
-		team_obj[idx] = outsider
-
-		# Keep match.players in sync
-		if insider in match.players:
-			match.players[match.players.index(insider)] = outsider
-
-		# Add the outsider's rating into the match dict so embeds don't KeyError
-		if outsider.id not in match.ratings:
-			try:
-				rows = await match.qc.rating.get_players([outsider.id])
-				if rows:
-					match.ratings[outsider.id] = rows[0]['rating'] or 1500
-			except Exception:
-				match.ratings.setdefault(outsider.id, 1500)
-
-		if match.state == match.WAITING_REPORT:
-			await match.final_message(ctx)
-		elif match.state == match.DRAFT:
-			await match.draft.print(ctx)
+		# The same path as /match sub_player, minus its penalty redirect. This
+		# used to edit the team list by hand, which missed two things: a player
+		# who had already pressed Ready stayed ready and played anyway while the
+		# outsider went to the queue, and an outsider queued on another channel
+		# stayed queued there and could be pulled into a second match.
+		await match.draft.sub_for(ctx, insider, outsider, force=True)
+		await _call_to_check_in(ctx, match, outsider)
 
 		await ctx.success(
 			f"Swapped **{get_nick(insider)}** \u2194 **{get_nick(outsider)}** "
