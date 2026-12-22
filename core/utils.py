@@ -100,7 +100,7 @@ def escape_cb(string):
 
 def get_nick(user):
 	""" Remove rating tag and text formatting characters """
-	string = user.nick or user.name
+	string = getattr(user, 'nick', None) or user.name  # a User (someone who left the server) has no nick
 	if x := re.match(r"^\[\d+\] (.+)", string):
 		string = x.group(1)
 	return escape_cb(string)
