@@ -158,6 +158,16 @@ class Embeds:
 		embed.set_footer(**self._make_footer())
 		return embed
 
+	def head_to_head(self) -> str | None:
+		"""A 1v1's all-time record, "@a **5 – 3** @b" (Match._load_head_to_head)."""
+		record = getattr(self.m, 'head_to_head', None)
+		if record is None:
+			return None
+		if not any(record):
+			return self.m.gt("Their first 1v1 against each other!")
+		(p1,), (p2,), (wins1, wins2) = self.m.teams[0], self.m.teams[1], record
+		return f"{p1.mention} **{wins1} – {wins2}** {p2.mention}"
+
 	def final_message(self) -> Embed:
 		"""Build the match-start embed: 1v1, team-vs-team, or plain player-list
 		layout, plus server, start message, and streamers."""
@@ -178,6 +188,8 @@ class Embeds:
 				value=self._player_line(p1) + "\n" + self._player_line(p2),
 				inline=False
 			)
+			if record := self.head_to_head():
+				embed.add_field(name=self.m.gt("All-time record"), value=record, inline=False)
 
 		elif len(self.m.teams[0]):
 			# ── Team vs Team ───────────────────────────────────────────────────
