@@ -19,7 +19,7 @@ async def init_all_tables():
 	in Railway logs.
 	"""
 	from bot.stats.checkin_tracker import init_checkin_tracker_table
-	from bot.stats.season         import init_season_table
+	from bot.stats.season         import init_season_table, init_season_podium_table
 	from bot.stats.stats          import init_stats_tables
 	from bot.stats.house_points   import init_house_points_table, init_house_awards_table
 	from bot.main                 import init_saved_state_table
@@ -28,6 +28,7 @@ async def init_all_tables():
 	steps = [
 		('checkin_violations', init_checkin_tracker_table),
 		('season_info',        init_season_table),
+		('season_podium',      init_season_podium_table),
 		# qc core tables (qc_matches/qc_players/...) MUST be a step here: this
 		# is the ONLY startup init path, and init_stats_tables also runs the
 		# season-column ALTER + backfill. It was orphaned (defined, never
