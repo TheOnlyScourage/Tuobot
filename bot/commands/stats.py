@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-__all__ = ['last_game', 'stats', 'top', 'rank', 'profile', 'leaderboard', 'activity', 'season_leaderboard', 'season_end', 'season_start', 'house_points', 'house_points_reset']
+__all__ = ['last_game', 'stats', 'top', 'rank', 'profile', 'leaderboard', 'activity', 'season_leaderboard', 'season_end', 'season_start', 'podium', 'house_points', 'house_points_reset']
 
 import io
 import asyncio
@@ -78,7 +78,9 @@ async def last_game(ctx: bot.Context, queue: str | None = None, player: Member |
 			lg = await db.select_one(
 				['*'], "qc_matches", where=dict(channel_id=ctx.qc.id, queue_id=queue.id), order_by="match_id", limit=1
 			)
-	elif player and (member := await ctx.get_member(player)) is not None:
+	elif player:
+		if (member := await ctx.get_member(player)) is None:
+			raise bot.Exc.NotFoundError(ctx.qc.gt("Specified user not found."))
 		if match := await db.select_one(
 			['match_id'], "qc_player_matches", where=dict(channel_id=ctx.qc.id, user_id=member.id),
 			order_by="match_id", limit=1
@@ -288,11 +290,63 @@ async def _get_house_emblem(ctx: bot.Context, house: str) -> bytes | None:
 	return data
 
 
+# "S3: Champion" is the role for the six who won that season's final; its icon
+# is that season's gem.
+_CHAMPION_ROLE = re.compile(r'S(?:eason)?\s*(\d{1,3})\s*[:–—-]?\s*Champion', re.IGNORECASE)
+_role_icon_cache: dict[str, bytes] = {}
+
+
+def _champion_season(role) -> int | None:
+	"""3 for the "S3: Champion" role, None for any other role."""
+	m = _CHAMPION_ROLE.fullmatch((role.name or '').strip())
+	return int(m[1]) if m else None
+
+
+async def _get_role_icon(role) -> bytes | None:
+	"""A role's own icon, downloaded once per icon (a new upload has a new key).
+	None if the role has no picture or Discord doesn't hand it over: the card
+	then draws a gem in the role's colour."""
+	icon = role.icon
+	if icon is None or isinstance(icon, str):  # no icon, or a plain emoji
+		return None
+	if icon.key not in _role_icon_cache:
+		try:
+			_role_icon_cache[icon.key] = await icon.with_size(128).read()
+		except Exception as e:
+			log.error(f"[profile] couldn't load the icon of the {role.name} role: {e}")
+			return None
+	return _role_icon_cache[icon.key]
+
+
+async def _season_honors(ctx: bot.Context, member: Member) -> list[dict]:
+	"""The season honors on a player's card: a gem for every "S#: Champion" role
+	they hold, then a medal for every top-three finish in this channel's final
+	standings, both oldest first. They are separate things: a season's champions
+	are the team that won its final, not the player with the highest rating."""
+	titles = [(season, role) for role in member.roles if (season := _champion_season(role)) is not None]
+	icons = await asyncio.gather(*(_get_role_icon(role) for _, role in titles))  # all at once: some have won a dozen
+	gems = [
+		dict(season=season, place=None, icon=icon, colour=role.colour.to_rgb() if role.colour.value else None)
+		for (season, role), icon in zip(titles, icons, strict=True)
+	]
+	medals = []
+	try:
+		from bot.stats.season import podiums_of
+		medals = [
+			dict(season=r['season'], place=r['place'], icon=None, colour=None)
+			for r in await podiums_of(ctx.qc.id, member.id)
+		]
+	except Exception as e:  # the card is still worth showing without them
+		log.error(f"[profile] podium lookup failed for {member.id}: {e}")
+	return sorted(gems, key=lambda h: h['season']) + sorted(medals, key=lambda h: h['season'])
+
+
 async def profile(ctx: bot.Context, player: Member | None = None) -> None:
 	"""Render the Q6 PNG profile card — ALL-TIME across seasons (unlike /rank,
 	which is the current season): career W-L-D, peak rating, best-ever streak,
 	a rating sparkline spanning seasons, most-teamed-with and nemesis. Current
-	rating and streak show the player's live state."""
+	rating and streak show the player's live state. Season champions and top-three
+	finishers get an extra shelf with their gems and medals."""
 	target = ctx.author if not player else await ctx.get_member(player)
 	if not target:
 		raise bot.Exc.SyntaxError(ctx.qc.gt("Specified user not found."))
@@ -397,6 +451,7 @@ async def profile(ctx: bot.Context, player: Member | None = None) -> None:
 		# Drives the milestone regalia (ring + badge). Never passed before, so
 		# the card always saw 0 matches and the art has never shown.
 		career_matches=ranked_total,
+		honors=await _season_honors(ctx, target),
 	)
 	await ctx.reply(file=File(io.BytesIO(png), filename=f"profile_{target.id}.png"))
 
@@ -672,6 +727,13 @@ async def season_end(ctx: bot.Context, min_matches: int = 15) -> None:
 		from core.console import log
 		log.error(f"[house_cup] failed to build/post embed: {e}")
 
+	# Keep the top three for /profile: the reset below clears the board.
+	try:
+		from bot.stats.season import save_podium
+		await save_podium(ctx.qc.id, season_num, {i + 1: row for i, row in enumerate(qualified[:3])})
+	except Exception as e:
+		log.error(f"[season_end] couldn't save the Season {season_num} podium: {e}")
+
 	# Reset all ratings and match stats for this channel
 	await bot.stats.reset_channel(ctx.qc.id)
 
@@ -716,6 +778,45 @@ async def season_start(ctx: bot.Context) -> None:
 
 	embed = Embed(colour=Colour(0x27b75e), description="\n".join(lines))
 	await ctx.reply(embed=embed)
+
+
+async def podium(
+	ctx: bot.Context, season: int, first: Member | None = None, second: Member | None = None, third: Member | None = None
+) -> None:
+	"""Show how a finished season ended: the top three of the final standings,
+	and its champions (whoever holds the "S#: Champion" role). With first /
+	second / third an admin fills in or corrects those places: seasons that
+	ended before Dec 2026 were never saved."""
+	from bot.stats.season import get_current_season_number, get_podium, save_podium
+	filled = {place: member for place, member in ((1, first), (2, second), (3, third)) if member}
+	if filled:
+		ctx.check_perms(ctx.Perms.ADMIN)
+	if not 0 <= season < await get_current_season_number(ctx.qc.id):
+		raise bot.Exc.ValueError(ctx.qc.gt("Season {n} hasn't finished on this channel.").format(n=season))
+
+	places = {place: row['user_id'] for place, row in (await get_podium(ctx.qc.id, season)).items()}
+	places.update({place: member.id for place, member in filled.items()})
+	if len(set(places.values())) < len(places):
+		raise bot.Exc.ValueError(ctx.qc.gt("That would give one player two places. To swap players, set both places at once."))
+	if filled:
+		await save_podium(ctx.qc.id, season, {
+			place: dict(user_id=member.id, nick=get_nick(member)) for place, member in filled.items()
+		})
+
+	champions = find(lambda role: _champion_season(role) == season and role.members, ctx.channel.guild.roles)
+	if not places and not champions:
+		raise bot.Exc.NotFoundError(ctx.qc.gt(
+			"Nothing is saved for Season {n}. An admin can add the top three with `/stats podium`."
+		).format(n=season))
+	embed = Embed(title=f"🏆 Season {season}", colour=Colour(0xf1c40f))
+	if places:
+		embed.add_field(name=ctx.qc.gt("Final standings"), inline=False, value="\n".join(
+			f"{SEASON_MEDALS[place - 1]} <@{places[place]}>" for place in sorted(places)
+		))
+	if champions:
+		embed.add_field(name=f"💎 {champions.name}", inline=False, value=" ".join(m.mention for m in champions.members))
+	await ctx.reply(embed=embed)
+
 
 async def house_points(ctx: bot.Context) -> None:
 	"""Show the Hogwarts house standings."""
