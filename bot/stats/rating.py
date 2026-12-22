@@ -84,8 +84,12 @@ class Rating:
 			)
 			old = dict(rating=self.init_rp, deviation=self.init_deviation)
 		else:
-			rating = max(1, rating - penality if rating else old['rating'] - penality)
-			old['rating'] = old['rating'] or self.init_rp
+			# Blank until the first match of a season: a penalty counts from the
+			# starting rating, as for a new player. (`None - penality` made
+			# /rating penalty fail after every season reset until Dec 2026.)
+			if old['rating'] is None:
+				old['rating'] = self.init_rp
+			rating = max(1, (rating or old['rating']) - penality)
 			old['deviation'] = old['deviation'] or self.init_deviation
 			await db.update(
 					self.table,
