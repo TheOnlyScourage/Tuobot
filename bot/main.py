@@ -139,7 +139,8 @@ def save_state():
 		matches=matches,
 		allow_offline=bot.allow_offline,
 		auto_ready={str(k): v for k, v in bot.auto_ready.items()},
-		expire=bot.expire.serialize()
+		expire=bot.expire.serialize(),
+		error_alerts=bot.error_alerts.serialize()
 	)
 	payload_json = json.dumps(payload)
 
@@ -222,8 +223,9 @@ async def _load_state():
 		bot.allow_offline = list(data.get('allow_offline') or [])
 		# auto_ready: keys may be strings from MySQL, ensure they're ints
 		bot.auto_ready = {int(k): v for k, v in (data.get('auto_ready') or {}).items()}
+		bot.error_alerts.load(data.get('error_alerts'))
 	except _RESTORE_ERRORS as e:
-		log.error(f"Failed to restore allow_offline/auto_ready: {e}")
+		log.error(f"Failed to restore allow_offline/auto_ready/error_alerts: {e}")
 
 	queues_ok = matches_ok = 0
 	for qd in (data.get('queues') or []):
@@ -252,7 +254,7 @@ async def _load_state():
 	log.info(f"Restored {queues_ok} queue(s) and {matches_ok} match(es) from saved state.")
 
 
-async def remove_players(*users, reason=None, exclude=None):
+async def remove_players(*users, reason=None, exclude=None, skip=None):
 	"""Remove users from the queues and standby lists of every channel. (It
 	used to visit only channels with someone queued, so a player on standby
 	where the queue itself was empty stayed there after joining a match
@@ -262,9 +264,12 @@ async def remove_players(*users, reason=None, exclude=None):
 	the queue-priority system so players protected by a higher-priority queue
 	are never pulled out (and never trigger the "removed from all queues"
 	message). It's forwarded to each channel's remove_members.
+
+	`skip` is a channel the caller has dealt with already.
 	"""
 	for qc in list(bot.queue_channels.values()):
-		await qc.remove_members(*users, reason=reason, exclude=exclude)
+		if qc is not skip:
+			await qc.remove_members(*users, reason=reason, exclude=exclude)
 
 
 async def expire_auto_ready(frame_time):
