@@ -22,6 +22,10 @@ from core.utils import iter_to_dict, get_nick
 # actual math to compute_mmr_changes().
 from bot.stats.mmr_engine import compute_mmr_changes
 
+# Ratings bottom out at 1, as /rating penalty already does. A 0 reads as "no
+# rating" in several places (/rank shows "?" for it).
+RATING_FLOOR = 1
+
 
 def _calculate_mmr_changes(m: bot.Match, ratings_by_id: dict) -> dict:
     """
@@ -310,7 +314,9 @@ async def register_match_ranked(ctx: bot.Context, m: bot.Match) -> None:
 
     for p in m.players:
         b           = ratings_by_id.get(p.id) or {}
-        cur_rating  = b.get('rating') or 1500
+        # 0 is a real rating, not a missing one: with `or 1500` a player at 0
+        # who lost jumped to around 1400 (Dec 2026).
+        cur_rating  = 1500 if b.get('rating') is None else b['rating']
         cur_streak  = b.get('streak', 0)
         cur_dev     = b.get('deviation') or init_dev
         team_idx    = 0 if p in m.teams[0] else 1
@@ -343,7 +349,7 @@ async def register_match_ranked(ctx: bot.Context, m: bot.Match) -> None:
             new_losses = b.get('losses', 0) + 1
             new_draws  = b.get('draws', 0)
         after[p.id] = {
-            'rating':    max(0, cur_rating + change),
+            'rating':    max(RATING_FLOOR, cur_rating + change),
             'deviation': cur_dev,
             'wins':      new_wins,
             'losses':    new_losses,
@@ -377,7 +383,7 @@ async def register_match_ranked(ctx: bot.Context, m: bot.Match) -> None:
                 )
                 if p1 and p1.get('rating') is not None:
                     p1_streak = p1['streak'] or 0
-                    new_rating = max(0, p1['rating'] + penalty)
+                    new_rating = max(RATING_FLOOR, p1['rating'] + penalty)
                     await tx.update('qc_players', dict(
                         rating  = new_rating,
                         losses  = p1['losses'] + 1,
@@ -566,7 +572,7 @@ async def undo_match(ctx: bot.Context, match_id: int) -> dict | None:
                 row['wins'] = max((row.get('wins') or 0) - 1, 0)
             else:
                 row['losses'] = max((row.get('losses') or 0) - 1, 0)
-            row['rating'] = max((row.get('rating') or 0) - (h['rating_change'] or 0), 0)
+            row['rating'] = max((row.get('rating') or 0) - (h['rating_change'] or 0), RATING_FLOOR)
             row['deviation'] = max((row.get('deviation') or 0) - (h['deviation_change'] or 0), 0)
             await tx.update("qc_players", dict(
                 rating=row['rating'], deviation=row['deviation'], wins=row.get('wins') or 0,
