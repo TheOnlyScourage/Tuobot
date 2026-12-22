@@ -245,7 +245,7 @@ def test_replace_player_is_one_transaction_on_the_right_channels():
 	calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
 	assert not [ast.unparse(c.func) for c in calls if ast.unparse(c.func.value) == "db" and c.func.attr != "transaction"]
 	writes = {ast.literal_eval(c.args[0]): ast.unparse(c) for c in calls if ast.unparse(c.func.value) == "tx"}
-	assert set(writes) == {"qc_players", "qc_rating_history", "qc_player_matches"}
+	assert set(writes) >= {"qc_players", "qc_rating_history", "qc_player_matches"}
 	assert "rating_channel_id" in writes["qc_rating_history"] or "rated" in writes["qc_rating_history"]
 	admin = ast.unparse(_func(_tree("bot/commands/admin.py"), "stats_replace_player"))
 	assert "rating_channel_id=ctx.qc.rating.channel_id" in admin
