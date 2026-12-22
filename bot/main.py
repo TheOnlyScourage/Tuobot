@@ -8,16 +8,30 @@ from core.utils import error_embed, ok_embed, spawn
 import bot
 
 
+# Room for about ten 6v6 matches at once. It has to stay a VARCHAR: any version
+# of the bot from before Dec 2026 refuses to start on another column type, so
+# rolling back a deploy would leave the bot down. 16000 is also the most that
+# fits in one MySQL row at 4 bytes a character.
+_PAYLOAD_TYPE = "VARCHAR(16000)"
+
+
 async def init_saved_state_table():
 	"""Create the saved_state table in MySQL — survives Railway redeploys."""
 	await db._ensure_table(dict(
 		tname="saved_state",
 		columns=[
 			dict(cname="id",      ctype=db.types.int),
-			dict(cname="payload", ctype=db.types.text),
+			dict(cname="payload", ctype=_PAYLOAD_TYPE),
 		],
 		primary_keys=["id"]
 	))
+	# Until Dec 2026 the column held 2000 characters. One 6v6 takes about 1400,
+	# so with a 6v6 and a 1v1 running every save was refused ("Data too long")
+	# and the next redeploy brought back an older state, without the newer match.
+	try:
+		await db.execute(f"ALTER TABLE `saved_state` MODIFY `payload` {_PAYLOAD_TYPE}")
+	except Exception as e:  # the old size still works for a quiet evening: never block startup
+		log.error(f"[db_init] couldn't make room in saved_state: {e}")
 
 
 async def enable_channel(message):
@@ -114,7 +128,7 @@ def save_state():
 	queues = []
 	for qc in bot.queue_channels.values():
 		for q in qc.queues:
-			if q.length > 0:
+			if q.length or q.standby:
 				queues.append(q.serialize())
 	matches = []
 	for match in bot.active_matches:
@@ -239,14 +253,17 @@ async def _load_state():
 
 
 async def remove_players(*users, reason=None, exclude=None):
-	"""Remove users from every active queue's channel.
+	"""Remove users from the queues and standby lists of every channel. (It
+	used to visit only channels with someone queued, so a player on standby
+	where the queue itself was empty stayed there after joining a match
+	elsewhere.)
 
 	`exclude` is an optional set of user-IDs that must NOT be removed — used by
 	the queue-priority system so players protected by a higher-priority queue
 	are never pulled out (and never trigger the "removed from all queues"
 	message). It's forwarded to each channel's remove_members.
 	"""
-	for qc in set((q.qc for q in bot.active_queues)):
+	for qc in list(bot.queue_channels.values()):
 		await qc.remove_members(*users, reason=reason, exclude=exclude)
 
 
