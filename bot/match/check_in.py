@@ -217,16 +217,28 @@ class CheckIn:
 		for p in (p for p in self.m.players if p.id in bot.auto_ready.keys()):
 			bot.auto_ready.pop(p.id)
 
-		# Offline immunity lasts "until the next match", and it's under way now.
-		# It rode through check-in so a failed one keeps it (PickupQueue.start);
-		# before Dec 2026 it never ended at all. A player a higher-priority
-		# queue still holds keeps it for that queue, as queue_started promises.
-		still_queued = {p.id for q in bot.active_queues for p in q.queue}
+		# Offline immunity lasts "until the next match", and it's under way now
+		# (it rode through check-in so a failed one keeps it: PickupQueue.start).
+		# Someone a higher-priority queue still holds keeps it for that queue:
+		# the 6v6 spot they're waiting on while they play a 1v1. This is the only
+		# place a finished check-in ends it; finalize_race_results used to clear
+		# everyone's just before, so that protection never worked.
+		my_priority = getattr(self.m.queue.cfg, 'priority', None) or 0
+		held = {
+			p.id for qc in bot.queue_channels.values() for q in qc.queues
+			if (getattr(q.cfg, 'priority', None) or 0) > my_priority
+			for p in (*q.queue, *q.standby)
+		}
 		for p in self.m.players:
-			if p.id in bot.allow_offline and p.id not in still_queued:
+			if p.id in bot.allow_offline and p.id not in held:
 				bot.allow_offline.remove(p.id)
 
-		await self.m.next_state(ctx)
+		try:
+			await self.m.next_state(ctx)
+		finally:
+			# next_state put the standby players back in the queue; if they fill
+			# it, their match is next. Whatever happened to this one's board.
+			await self.m.queue.start_next()
 
 	async def set_ready(self, ctx: bot.Context, member: Member, ready: bool) -> None:
 		"""The Ready / Not ready buttons and /ready, /notready: mark member
