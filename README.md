@@ -10,7 +10,7 @@ A guide to every slash command in Tuobot, grouped by who uses them and what they
 
 The mod and admin groups (`/channel`, `/queue`, `/match`, `/rating`, `/noadds`, `/phrases`, plus `/swap` and `/autoreply`) only show up in the slash menu for members with Discord's **Manage Messages** permission. A server admin can show them to another role in **Server Settings → Integrations → Tuobot**. `/stats` stays visible because players use `/stats show`. Either way, Tuobot checks who you are when you run a command and tells you privately if you aren't allowed.
 
-**Buttons.** Most things players do also have a button: **Join** / **Leave** under each queue update, **Ready** / **Not ready** on the check-in message, a pick menu for the captain on the draft board, and **We lost** / **Abort** on the match board. Each does exactly what its command does, and they keep working after the bot restarts.
+**Buttons.** Most things players do also have a button: **Join** / **Leave** / **Allow offline** / **Auto ready** under each queue update, **Ready** / **Not ready** on the check-in message, a pick menu for the captain on the draft board, and **We lost** / **Abort** on the match board. Each does exactly what its command does, and they keep working after the bot restarts.
 
 **Commands that ask first.** `/channel delete`, `/rating reset`, `/rating snap`, `/stats season_end`, `/stats replace_player` and `/stats nuclear_option` do nothing unless you add `confirm: True`. Without it, they tell you (and only you) what they would do.
 
@@ -47,8 +47,8 @@ The mod and admin groups (`/channel`, `/queue`, `/match`, `/rating`, `/noadds`, 
 ### Personal Settings
 | Command | What it does |
 |---|---|
-| `/auto_ready [duration]` | Auto-confirm check-in for the next match. Default 10 minutes, up to the channel's limit (`max_auto_ready`, 15 minutes unless changed). `/auto_ready off` cancels it. Only you see the reply. |
-| `/allow_offline` | Toggle offline immunity: while it's on, going offline won't remove you from queues. It switches itself off when your next match starts. |
+| `/auto_ready [duration]` | Auto-confirm check-in for the next match. Default 10 minutes, up to the channel's limit (`max_auto_ready`, 15 minutes unless changed). `/auto_ready off` cancels it. The **Auto ready** button under a queue update turns it on for 10 minutes, and pressing it again turns it off. Only you see the reply. |
+| `/allow_offline` | Toggle offline immunity: while it's on, going offline won't remove you from queues. The **Allow offline** button under a queue update does the same. It turns off when your next match gets going, or at the 4:00 AM reset. If you're also waiting in a higher-priority queue (the 6v6 while you play a 1v1), it stays on for that one. Only you see the reply. |
 | `/switch_dms` | Toggle whether the bot sends you a DM when a queue starts. |
 | `/nick <nick>` | Change your server nickname. The `[rating]` prefix is kept when the channel shows ratings in nicknames (`rating_nicks`). |
 
@@ -100,8 +100,8 @@ The mod and admin groups (`/channel`, `/queue`, `/match`, `/rating`, `/noadds`, 
 ### `/match` — Matches
 | Command | Who | What it does |
 |---|---|---|
-| `/match sub_player <player1> <player2>` | Mod | Sub player1 out, player2 in. **If their team loses, the rating penalty goes to player1** (the original who committed). |
-| `/swap <player1> <player2>` | Mod | Swap two players. Auto-detects what you want: <br>• Both in the same match → swap their team positions<br>• One in the match, one outside → bring outsider in, send insider out (no penalty redirect)<br>• Both queued together → swap queue positions |
+| `/match sub_player <player1> <player2>` | Mod | Sub player1 out, player2 in. **If their team loses, the rating penalty goes to player1** (the original who committed). During check-in, the bot pings player2 to press **Ready**. |
+| `/swap <player1> <player2>` | Mod | Swap two players. Auto-detects what you want: <br>• Both in the same match → swap their team positions<br>• One in the match, one outside → bring outsider in, send insider out (no penalty redirect). The outsider leaves any queue they're in, and during check-in the bot pings them to press **Ready**<br>• Both queued together → swap queue positions |
 | `/match put <match_id> <player> <team>` | Mod | Put a player on Team A, Team B, or back in the unpicked pool. |
 | `/match report <match_id> [winner_team] [abort]` | Mod | Force a match result as a moderator, or record it as aborted. |
 | `/match create <queue> <winners> <losers> [aborted]` | Mod | Manually record a finished rating match. |
@@ -164,15 +164,17 @@ The mod and admin groups (`/channel`, `/queue`, `/match`, `/rating`, `/noadds`, 
 
 **Check-in**: When a queue pops, the check-in message pings everyone who still has to ready up. Press **Ready** / **Not ready** on it, or use `/ready` / `/notready`; they do the same.
 
-**Standby pool**: If a queue is in check-in, new players adding go to standby. At 2/3 of the check-in time, standby players are pulled in as additional candidates — the first to ready up gets the spot. Standby players don't get check-in violations.
+**Standby pool**: If a queue is in check-in, new players adding go to standby. At 2/3 of the check-in time, standby players are pulled in as additional candidates — the first to ready up gets the spot. Standby players don't get check-in violations. Going offline takes you off standby, the same as in the queue. When the check-in ends, everyone still on standby is queued as normal, and if they fill the queue by themselves, their match starts right away.
 
 **Captains**: Picked automatically every match — there is no Captain role, `/capfor`, or `/capme` anymore. Anyone in the lobby can be chosen **except** players holding the **bar** role (the captains ban list) and players with fewer than **25 games** on their profile. If fewer than two queued players qualify, the most experienced non-barred players fill in. The queue's `pick_captains` mode (smart / by rating / fair pairs / random) then chooses the pair from that pool.
 
-**Ranks**: Chad 0 · Wood 600 · Iron 800 · Bronze 1000 · Silver 1200 · Gold 1400 · **Platinum 1600** · Diamond 1800 · Champion 2000 · Star ★ 2200+ (Oct 2026 ladder). Weekly decay for inactive players stops at their rank's threshold.
+**Ranks**: Chad 0 · Wood 600 · Iron 800 · Bronze 1000 · Silver 1200 · Gold 1400 · **Platinum 1600** · Diamond 1800 · Champion 2000 · Star ★ 2200+ (Oct 2026 ladder). Weekly decay for inactive players stops at their rank's threshold, and no rating goes below 1.
 
-**Daily reset**: Every queue is emptied at **4:00 AM Central** each day (the bot posts a short notice in any channel where someone was removed). Active matches aren't affected — just re-add.
+**Daily reset**: Every queue is emptied at **4:00 AM Central** each day (the bot posts a short notice in any channel where someone was removed), and everyone's **Allow offline** is turned off. Active matches aren't affected — just re-add.
 
-**Restarts**: Queues and matches in progress are saved and come back after a restart or redeploy, including a series that's between games. The bot posts a short notice in the match channel when it restores one.
+**41 alert**: If a draft finishes between :33 and :41 past the hour, the bot posts a ⚠️ **41 Alert** asking players not to add to the queue yet, then ✅ **Safe to Queue** at :42.
+
+**Restarts**: Queues, standby lists and matches in progress are saved and come back after a restart or redeploy, including a series that's between games. The bot posts a short notice in the match channel when it restores one.
 
 **Hogwarts houses**: Captains' Discord house roles determine team names. The winning team of a **ranked** match awards house points: captain = 10, other players = 5. Players with no house role contribute nothing. Totals feed the House Cup and reset each season.
 
