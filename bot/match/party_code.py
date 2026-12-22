@@ -150,6 +150,20 @@ class PartyCode:
 		self.pending_captain = None
 		self.pending_team_ids = set()
 
+	def replace_player(self, old, new) -> None:
+		"""`new` took `old`'s place in the match (Draft._swap_in: every sub, and
+		/swap). This object remembers people, not seats, so after a captain was
+		subbed out mid-series it went on waiting for the one who left, and
+		nobody on the team could post the Game 3 code."""
+		if old.id in self.pending_team_ids:
+			self.pending_team_ids.remove(old.id)
+			self.pending_team_ids.add(new.id)
+		if self.second_captain == old:
+			self.second_captain = new
+		if self.pending_captain == old:
+			self.pending_captain = new
+		self.ready_order = [new if p == old else p for p in self.ready_order]
+
 	def serialize(self) -> dict:
 		"""Snapshot for save_state, so a redeploy mid-series resumes the code flow."""
 		return dict(
