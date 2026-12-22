@@ -125,10 +125,13 @@ class CheckIn:
 		# Buttons only (Nov 26). The ✅ / ⛔ reactions did exactly what the
 		# buttons do; dropping them leaves one way to check in and saves three
 		# Discord calls on every check-in. /ready and /notready still work.
-		self.message = await ctx.channel.send(
-			content=self._ping_line(not_ready), embed=self.m.embeds.check_in(not_ready),
-			view=CheckInButtons(allow_discard=self.allow_discard)
-		)
+		# Nobody to wait for (a 1v1 rematch, or everyone on auto-ready): the
+		# board would only flash up and vanish again.
+		if not_ready:
+			self.message = await ctx.channel.send(
+				content=self._ping_line(not_ready), embed=self.m.embeds.check_in(not_ready),
+				view=CheckInButtons(allow_discard=self.allow_discard)
+			)
 		await self.refresh(ctx)
 
 	async def refresh(self, ctx: bot.Context) -> None:
@@ -376,3 +379,4 @@ class CheckIn:
 				self.m.queue.standby.append(p)
 
 		await self.m.queue.revert(ctx, not_ready, ready_list)
+	
