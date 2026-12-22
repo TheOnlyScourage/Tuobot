@@ -224,6 +224,7 @@ def test_a_failed_match_start_puts_everyone_back_in_the_queue(monkeypatch):
 		name="6v6", qc=Qc(), queue=list(players),
 		cfg=types.SimpleNamespace(size=12, team_size=None, start_direct_msg=None, server=None, priority=0),
 		_match_cfg=lambda: {}, pop_members=lambda *ms: None, is_added=lambda p: False, length=0,
+		starting=set(),
 	)
 	ctx = types.SimpleNamespace(channel=types.SimpleNamespace(mention="#pickups"))
 
