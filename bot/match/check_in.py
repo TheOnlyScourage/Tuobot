@@ -379,4 +379,3 @@ class CheckIn:
 				self.m.queue.standby.append(p)
 
 		await self.m.queue.revert(ctx, not_ready, ready_list)
-	
