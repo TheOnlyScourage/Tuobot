@@ -10,7 +10,7 @@ A guide to every slash command in Tuobot, grouped by who uses them and what they
 
 The mod and admin groups (`/channel`, `/queue`, `/match`, `/rating`, `/noadds`, `/phrases`, plus `/swap` and `/autoreply`) only show up in the slash menu for members with Discord's **Manage Messages** permission. A server admin can show them to another role in **Server Settings → Integrations → Tuobot**. `/stats` stays visible because players use `/stats show`. Either way, Tuobot checks who you are when you run a command and tells you privately if you aren't allowed.
 
-**Buttons.** Most things players do also have a button: **Join** / **Leave** / **Allow offline** / **Auto ready** under each queue update, **Ready** / **Not ready** on the check-in message, a pick menu for the captain on the draft board, and **We lost** / **Abort** on the match board. Each does exactly what its command does, and they keep working after the bot restarts.
+**Buttons.** Most things players do also have a button: **Join** / **Leave** / **Allow offline** / **Auto ready** under each queue update, **Ready** / **Not ready** on the check-in message, a pick menu for the captain on the draft board, and **We lost** / **Abort** on the match board. Each does exactly what its command does, and they keep working after the bot restarts. A finished ranked 1v1 also gets a **Rematch** button: once both players have pressed it (within 5 minutes), their next match starts right away, with no queueing and no check-in.
 
 **Commands that ask first.** `/channel delete`, `/rating reset`, `/rating snap`, `/stats season_end`, `/stats replace_player` and `/stats nuclear_option` do nothing unless you add `confirm: True`. Without it, they tell you (and only you) what they would do.
 
@@ -56,7 +56,7 @@ The mod and admin groups (`/channel`, `/queue`, `/match`, `/rating`, `/noadds`, 
 | Command | What it does |
 |---|---|
 | `/rank [player]` | Show a player's **current-season** rating profile — rating, W/L/A (wins / losses / aborts), win rate, and recent matches. Defaults to yourself. |
-| `/profile [player]` | Render a PNG profile card — **all-time across seasons**: career record, peak rating, best-ever streak, a rating sparkline, most-teamed-with and nemesis (current rating + streak show live state). Defaults to yourself. |
+| `/profile [player]` | Render a PNG profile card — **all-time across seasons**: career record, peak rating, best-ever streak, a rating sparkline, most-teamed-with and nemesis (current rating + streak show live state). Season champions and top-three finishers get their gems and medals underneath (see **Season honors**). Defaults to yourself. |
 | `/leaderboard [page]` | The merged leaderboard — ⏮ ◀ ▶ ⏭ flip pages, 🔍 **Me** jumps to and highlights your row, and 🔁 toggles between **All Players** and the **Season (15+)** board. |
 | `/season_leaderboard [page] [min_matches]` | The same merged board, opened on the Season view (15+ matches unless you pass `min_matches`). |
 | `/lastgame [queue] [player] [match_id]` | Show the most recent finished match, or the latest one in a queue, the latest one a player played, or a specific match id. |
@@ -112,6 +112,7 @@ The mod and admin groups (`/channel`, `/queue`, `/match`, `/rating`, `/noadds`, 
 |---|---|---|
 | `/stats reset_player <player>` | Mod | Reset one player's season state (rating, record, streak). Their all-time history is preserved. |
 | `/stats undo_match <match_id>` | Mod | Undo a finished match — reverses all rating changes, streaks **and any house points it awarded** (via the `house_awards` ledger). Only works for matches from the current season. |
+| `/stats podium <season> [first] [second] [third]` | Everyone, Admin to change | Show how a finished season ended: the top three of the final standings, and the champions (everyone with that season's `S#: Champion` role). An admin can pass `first`, `second` and/or `third` to fill in or correct those places: seasons that ended before Dec 2026 weren't saved. |
 | `/stats season_start` | Admin | Start a new season — turns ranked back ON for all queues, announces in the channel. |
 | `/stats season_end [min_matches] [confirm]` | Admin | End the season — posts the standings embed, season highlights (incl. win/loss streaks), and the House Cup winner, then disables ranked and resets the season board (ratings **and** house points). **All-time match history is preserved** for `/profile` and career stats. Default 15 minimum matches. Asks first. |
 | `/stats house_points_reset` | Admin | Reset all four Hogwarts house point totals to zero. |
@@ -183,5 +184,11 @@ The mod and admin groups (`/channel`, `/queue`, `/match`, `/rating`, `/noadds`, 
 **Milestones & rank-ups**: Ranked results embeds automatically celebrate the big moments — your **50th / 100th / 250th / 500th / 1000th** career match, climbing into a **new rank** (with a special call-out the *first time ever*), and setting a **new all-time best win streak** (W4+). All powered by permanent match history.
 
 **Seasons**: Each season tracks ratings/stats independently. `/stats season_end` resets the season board (ratings + house points), posts the standings, highlights, and House Cup, then turns ranked off; **match history is kept forever** (stamped with a `season` number) to power all-time stats like `/profile`. `/stats season_start` re-enables ranked and starts the new season counter.
+
+**Season honors**: `/profile` shows two kinds. Champions, the six who won a season's final, get that season's gem: it's the icon of their `S#: Champion` role (S3: Champion, S12: Champion, ...), so giving someone the role is all it takes. The top three of a season's final standings get a gold, silver or bronze medal; `/stats season_end` saves those by itself.
+
+**1v1 record**: When a 1v1 starts and when it ends, the bot shows how often each of the two has beaten the other in finished 1v1s on that channel, across all seasons.
+
+**Error alerts**: When something goes wrong inside the bot, it DMs the owner, at most once an hour for the same error.
 
 **Fill-in subs**: With `/match sub_player`, the sub's own rating is never at risk. If their team wins, they get the win as normal; if their team loses, the loss and its rating drop go to the player they replaced. An abort costs nobody anything. Use `/swap` instead if you want a clean, penalty-free swap.
