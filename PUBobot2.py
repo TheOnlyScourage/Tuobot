@@ -181,7 +181,21 @@ supervised_task(dc.start(config.cfg.DC_BOT_TOKEN), name="discord_client")
 log.info("Connecting to discord...")
 loop.run_forever()
 
+
+async def _last_words():
+	"""Between a crash and the exit: let the state save that the crash started
+	reach the database (the loop stopped before it could), then DM the owner."""
+	unfinished = [t for t in asyncio.all_tasks() if t.get_name() in ("save state", "error alerts")]
+	if unfinished:
+		await asyncio.wait(unfinished, timeout=5)
+	await bot.error_alerts.send_waiting()
+
+
 if _crashed:
+	try:
+		loop.run_until_complete(asyncio.wait_for(_last_words(), timeout=10))
+	except BaseException as e:  # Discord may be what crashed: exit all the same
+		print(f"Couldn't finish up after the crash: {e!r}", flush=True)
 	# railway.toml restarts the service only ON_FAILURE, i.e. on a non-zero exit
 	# code. This used to exit 0 after a crash (Discord unreachable at boot, the
 	# think loop dying), so Railway saw a clean stop and left the bot offline
